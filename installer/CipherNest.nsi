@@ -2,7 +2,7 @@ Unicode True
 !include "MUI2.nsh"
 
 !define APP_NAME "CipherNest"
-!define APP_VERSION "2026.09.13-2"
+!define APP_VERSION "2026.09.13-3"
 
 Name "${APP_NAME}"
 OutFile "..\CipherNest-Setup.exe"
@@ -11,7 +11,7 @@ InstallDirRegKey HKCU "Software\${APP_NAME}" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "CipherNest · 完全离线密码保险库"
-VIProductVersion "2026.9.13.2"
+VIProductVersion "2026.9.13.3"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=2052 "FileDescription" "CipherNest 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APP_VERSION}"

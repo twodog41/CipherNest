@@ -6,6 +6,8 @@ export struct UiEntrySummary {
     name: string,
     account: string,
     protected-entry: bool,
+    expiry-text: string,
+    expired: bool,
 }
 
 export struct UiAuditEvent {
@@ -166,6 +168,8 @@ component EntryCard inherits Rectangle {
     in property <string> account;
     in property <string> tag;
     in property <bool> protected-entry: false;
+    in property <string> expiry-text;
+    in property <bool> expired: false;
     in property <bool> revealed: false;
     in property <string> revealed-password;
     in property <bool> busy: false;
@@ -179,9 +183,9 @@ component EntryCard inherits Rectangle {
     callback copy-requested(string);
     callback edit-requested(string);
     callback delete-requested(string);
-    property <bool> compact: root.width < 880px;
+    in property <bool> compact: false;
 
-    height: 76px;
+    height: 88px;
     border-radius: 16px;
     background: touch.has-hover ? root.panel-hover : root.panel;
     border-width: 1px;
@@ -213,9 +217,10 @@ component EntryCard inherits Rectangle {
         }
         VerticalLayout {
             width: root.compact ? 140px : 180px;
-            spacing: 3px;
+            spacing: 2px;
             Text { text: root.name; color: root.primary-text; font-size: 15px; font-weight: 650; overflow: elide; }
             Text { text: root.account; color: root.secondary-text; font-size: 12px; overflow: elide; }
+            Text { text: root.expiry-text; color: root.expired ? #ff91a1 : root.secondary-text; font-size: 9px; font-weight: root.expired ? 650 : 400; overflow: elide; }
         }
         Rectangle { horizontal-stretch: 1; background: transparent; }
         Rectangle {
@@ -434,6 +439,8 @@ export component QuickPanel inherits Window {
     in-out property <string> selected-name: "";
     in-out property <string> selected-account: "";
     in-out property <bool> selected-protected: false;
+    in-out property <string> selected-expiry-text: "";
+    in-out property <bool> selected-expired: false;
     in-out property <string> revealed-id: "";
     in-out property <string> revealed-password: "";
     in-out property <bool> secondary-open: false;
@@ -505,6 +512,8 @@ export component QuickPanel inherits Window {
                         root.selected-id = "";
                         root.selected-name = "";
                         root.selected-account = "";
+                        root.selected-expiry-text = "";
+                        root.selected-expired = false;
                         root.revealed-id = "";
                         root.revealed-password = "";
                         root.secondary-open = false;
@@ -525,7 +534,7 @@ export component QuickPanel inherits Window {
                     VerticalLayout {
                         spacing: 7px;
                         for entry in root.results : Rectangle {
-                            height: 62px;
+                            height: 70px;
                             border-radius: 13px;
                             background: result-touch.has-hover ? root.accent.with-alpha(0.12) : root.panel-background;
                             border-width: 1px;
@@ -542,9 +551,10 @@ export component QuickPanel inherits Window {
                                 }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    spacing: 3px;
+                                    spacing: 2px;
                                     Text { text: entry.name; color: root.primary-text; font-size: 12px; font-weight: 650; }
                                     Text { text: entry.account == "" ? "未填写账号" : entry.account; color: root.secondary-text; font-size: 9px; }
+                                    Text { text: entry.expiry-text; color: entry.expired ? #ff91a1 : root.secondary-text; font-size: 8px; overflow: elide; }
                                 }
                                 Text { text: entry.protected-entry ? "二级保护" : "普通"; color: entry.protected-entry ? #f4c76f : #70d7a5; font-size: 9px; vertical-alignment: center; }
                             }
@@ -556,6 +566,8 @@ export component QuickPanel inherits Window {
                                     root.selected-name = entry.name;
                                     root.selected-account = entry.account;
                                     root.selected-protected = entry.protected-entry;
+                                    root.selected-expiry-text = entry.expiry-text;
+                                    root.selected-expired = entry.expired;
                                     root.status-text = "已选择密码档；密码仍保持加密。";
                                 }
                             }
@@ -567,7 +579,7 @@ export component QuickPanel inherits Window {
                     vertical-stretch: 1;
                     spacing: 9px;
                     Rectangle {
-                        height: 116px;
+                        height: 132px;
                         border-radius: 15px;
                         background: root.panel-background;
                         border-width: 1px;
@@ -580,6 +592,7 @@ export component QuickPanel inherits Window {
                                 Text { text: root.selected-protected ? "二级保护" : "普通项目"; color: root.selected-protected ? #f4c76f : #70d7a5; font-size: 10px; }
                             }
                             Text { text: root.selected-account == "" ? "未填写账号" : root.selected-account; color: root.secondary-text; font-size: 10px; }
+                            Text { text: root.selected-expiry-text; color: root.selected-expired ? #ff91a1 : root.secondary-text; font-size: 9px; wrap: word-wrap; }
                             Text { text: root.revealed-id == root.selected-id ? root.revealed-password : "••••••••••"; color: root.revealed-id == root.selected-id ? root.primary-text : root.secondary-text; font-size: 13px; }
                         }
                     }
@@ -730,11 +743,12 @@ export component AppWindow inherits Window {
     in-out property <bool> operation-busy: false;
     in-out property <string> status-message: "正在初始化本地安全运行时…";
     in-out property <string> vault-path-label: "";
-    property <string> build-label: "DEV 2026.09.13-2";
+    property <string> build-label: "DEV 2026.09.13-3";
     in-out property <int> vault-revision: 0;
     in-out property <int> entry-count: 0;
     in-out property <int> visible-entry-count: 0;
     in-out property <int> protected-entry-count: 0;
+    in-out property <int> expired-entry-count: 0;
     in-out property <[UiEntrySummary]> entry-summaries: [];
     in-out property <[UiAuditEvent]> audit-events: [];
     in-out property <int> visible-audit-event-count: 0;
@@ -758,6 +772,8 @@ export component AppWindow inherits Window {
     in-out property <string> edit-entry-username: "";
     in-out property <bool> edit-entry-protected: false;
     in-out property <string> edit-secondary-hint: "";
+    in-out property <string> edit-entry-validity-days: "";
+    in-out property <string> edit-entry-expiry-status: "";
     in-out property <bool> history-open: false;
     in-out property <bool> history-credentials-open: false;
     in-out property <string> history-entry-id: "";
@@ -794,7 +810,7 @@ export component AppWindow inherits Window {
     callback reset-picture-unlock();
     callback unlock-vault-picture();
     callback lock-vault();
-    callback create-entry(string, string, string, string, bool, string, string, string);
+    callback create-entry(string, string, string, string, bool, string, string, string, string) -> bool;
     callback search-entries(string);
     callback search-audit-events(string);
     callback request-history(string);
@@ -808,7 +824,7 @@ export component AppWindow inherits Window {
     callback copy-generated-password();
     callback hide-generated-password();
     callback request-edit(string);
-    callback modify-entry(string, string, string, string, string, string);
+    callback modify-entry(string, string, string, string, string, string, string) -> bool;
     callback request-delete(string);
     callback delete-entry(string, string, string);
     callback inspect-recovery(string, string);
@@ -1214,7 +1230,8 @@ export component AppWindow inherits Window {
                 Rectangle { vertical-stretch: 1; background: transparent; }
             }
 
-            if root.vault-unlocked && root.current-page == 0 : VerticalLayout {
+            if root.vault-unlocked && root.current-page == 0 : ScrollView {
+              VerticalLayout {
                 padding: 28px;
                 spacing: 18px;
                 HorizontalLayout {
@@ -1258,7 +1275,7 @@ export component AppWindow inherits Window {
                     spacing: 14px;
                     StatCard { value: "\{root.entry-count}"; label: "全部项目"; note: "来自已认证本地负载"; accent: root.accent; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text; }
                     StatCard { value: "\{root.protected-entry-count}"; label: "二级保护"; note: "查看前再次验证"; accent: #f2b84b; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text; }
-                    StatCard { value: "20s"; label: "剪贴板清理"; note: "内容未变化时清除"; accent: #55c59d; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text; }
+                    StatCard { value: "\{root.expired-entry-count}"; label: "已过期"; note: root.expired-entry-count > 0 ? "请及时更新相关密码" : "没有到期提醒"; accent: root.expired-entry-count > 0 ? #d95c70 : #55c59d; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text; }
                 }
 
                 HorizontalLayout {
@@ -1293,12 +1310,15 @@ export component AppWindow inherits Window {
                     }
                 }
                 for entry in root.entry-summaries : EntryCard {
+                    compact: root.width < 1240px;
                     entry-id: entry.id;
                     initial: entry.initial;
                     name: entry.name;
                     account: entry.account == "" ? "未填写账号" : entry.account;
                     tag: "本地";
                     protected-entry: entry.protected-entry;
+                    expiry-text: entry.expiry-text;
+                    expired: entry.expired;
                     revealed: root.revealed-entry-id == entry.id;
                     revealed-password: root.revealed-entry-id == entry.id ? root.revealed-password : "";
                     busy: root.operation-busy;
@@ -1341,7 +1361,8 @@ export component AppWindow inherits Window {
                         root.request-delete(entry-id);
                     }
                 }
-                Rectangle { vertical-stretch: 1; background: transparent; }
+                Rectangle { height: 12px; background: transparent; }
+              }
             }
 
             if root.vault-unlocked && root.current-page == 1 : ScrollView {
@@ -1717,6 +1738,29 @@ export component AppWindow inherits Window {
                     entry-confirmation := LineEdit { input-type: password; placeholder-text: "防止误存"; enabled: !root.operation-busy; }
 
                     Rectangle {
+                        height: 92px;
+                        border-radius: 13px;
+                        background: root.accent.with-alpha(0.06);
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.14);
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 5px;
+                            Text { text: "有效天数（选填）"; color: root.primary-text; font-size: 11px; font-weight: 650; }
+                            HorizontalLayout {
+                                spacing: 7px;
+                                entry-validity-days := LineEdit { width: 86px; placeholder-text: "永久"; enabled: !root.operation-busy; }
+                                SoftButton { width: 54px; text: "30"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { entry-validity-days.text = "30"; } }
+                                SoftButton { width: 54px; text: "90"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { entry-validity-days.text = "90"; } }
+                                SoftButton { width: 58px; text: "180"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { entry-validity-days.text = "180"; } }
+                                SoftButton { width: 58px; text: "365"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { entry-validity-days.text = "365"; } }
+                                SoftButton { width: 66px; text: "永久"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { entry-validity-days.text = ""; } }
+                            }
+                            Text { text: "按计算机本地时间计算；修改系统时间会使到期提醒提前或推迟。"; color: #f4c76f; font-size: 9px; }
+                        }
+                    }
+
+                    Rectangle {
                         height: 58px;
                         border-radius: 13px;
                         background: root.accent.with-alpha(0.08);
@@ -1762,6 +1806,7 @@ export component AppWindow inherits Window {
                                 if !root.operation-busy {
                                     entry-password.text = "";
                                     entry-confirmation.text = "";
+                                    entry-validity-days.text = "";
                                     root.new-entry-open = false;
                                 }
                             }
@@ -1787,7 +1832,7 @@ export component AppWindow inherits Window {
                                     } else {
                                         root.operation-busy = true;
                                         root.status-message = "正在生成独立数据密钥、审计事件和新 revision…";
-                                        root.create-entry(
+                                        if root.create-entry(
                                             entry-name.text,
                                             entry-username.text,
                                             entry-password.text,
@@ -1795,15 +1840,18 @@ export component AppWindow inherits Window {
                                             secondary-switch.checked,
                                             secondary-switch.checked ? secondary-password.text : "",
                                             secondary-switch.checked ? secondary-confirmation.text : "",
-                                            secondary-switch.checked ? secondary-hint.text : ""
-                                        );
-                                        entry-password.text = "";
-                                        entry-confirmation.text = "";
-                                        if secondary-switch.checked {
-                                            secondary-password.text = "";
-                                            secondary-confirmation.text = "";
+                                            secondary-switch.checked ? secondary-hint.text : "",
+                                            entry-validity-days.text
+                                        ) {
+                                            entry-password.text = "";
+                                            entry-confirmation.text = "";
+                                            entry-validity-days.text = "";
+                                            if secondary-switch.checked {
+                                                secondary-password.text = "";
+                                                secondary-confirmation.text = "";
+                                            }
+                                            root.new-entry-open = false;
                                         }
-                                        root.new-entry-open = false;
                                     }
                                 }
                             }
@@ -1819,7 +1867,7 @@ export component AppWindow inherits Window {
         TouchArea { clicked => { } }
         Rectangle {
             width: 560px;
-            height: root.edit-entry-protected ? 585px : 500px;
+            height: parent.height - 40px < 680px ? parent.height - 40px : 680px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 24px;
@@ -1844,6 +1892,30 @@ export component AppWindow inherits Window {
                     edit-password := LineEdit { input-type: password; placeholder-text: "不修改密码则留空"; enabled: !root.operation-busy; }
                     Text { text: "再次输入新密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
                     edit-confirmation := LineEdit { input-type: password; placeholder-text: "与新密码同时留空或保持一致"; enabled: !root.operation-busy; }
+
+                    Rectangle {
+                        height: 116px;
+                        border-radius: 13px;
+                        background: root.accent.with-alpha(0.06);
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.14);
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            Text { text: "重新设置有效天数（选填）"; color: root.primary-text; font-size: 11px; font-weight: 650; }
+                            HorizontalLayout {
+                                spacing: 7px;
+                                edit-validity-days := LineEdit { width: 86px; text <=> root.edit-entry-validity-days; placeholder-text: "永久"; enabled: !root.operation-busy; }
+                                SoftButton { width: 54px; text: "30"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.edit-entry-validity-days = "30"; } }
+                                SoftButton { width: 54px; text: "90"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.edit-entry-validity-days = "90"; } }
+                                SoftButton { width: 58px; text: "180"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.edit-entry-validity-days = "180"; } }
+                                SoftButton { width: 58px; text: "365"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.edit-entry-validity-days = "365"; } }
+                                SoftButton { width: 66px; text: "永久"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.edit-entry-validity-days = ""; } }
+                            }
+                            Text { text: root.edit-entry-expiry-status; color: root.secondary-text; font-size: 9px; overflow: elide; }
+                            Text { text: "按计算机本地时间计算；修改系统时间会使到期提醒提前或推迟。"; color: #f4c76f; font-size: 9px; }
+                        }
+                    }
 
                     if root.edit-entry-protected : Rectangle {
                         height: 62px;
@@ -1915,17 +1987,19 @@ export component AppWindow inherits Window {
                                 } else {
                                     root.operation-busy = true;
                                     root.status-message = "正在生成新 revision、密码历史和审计事件…";
-                                    root.modify-entry(
+                                    if root.modify-entry(
                                         root.edit-entry-id,
                                         edit-name.text,
                                         edit-username.text,
                                         edit-password.text,
                                         edit-confirmation.text,
-                                        root.edit-entry-protected ? edit-secondary-password.text : ""
-                                    );
-                                    edit-password.text = "";
-                                    edit-confirmation.text = "";
-                                    if root.edit-entry-protected { edit-secondary-password.text = ""; }
+                                        root.edit-entry-protected ? edit-secondary-password.text : "",
+                                        root.edit-entry-validity-days
+                                    ) {
+                                        edit-password.text = "";
+                                        edit-confirmation.text = "";
+                                        if root.edit-entry-protected { edit-secondary-password.text = ""; }
+                                    }
                                 }
                             }
                         }

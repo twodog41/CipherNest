@@ -37,6 +37,8 @@ pub const MAX_TAG_LENGTH: usize = 1_024;
 /// Maximum ciphertext length of one current entry-secret payload.
 pub const MAX_ENTRY_SECRET_CIPHERTEXT_LENGTH: usize = 1_024 * 1_024;
 
+pub(crate) const ENTRY_EXPIRY_TAG_PREFIX: &str = "ciphernest.internal.expires-at-unix-ms=";
+
 const STANDARD_PROTECTION: u8 = 0;
 const SECONDARY_PASSWORD_PROTECTION: u8 = 1;
 const SETTINGS_ENCODED_LENGTH: usize = 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2;
@@ -325,6 +327,22 @@ impl EncryptedEntryV1 {
     #[must_use]
     pub fn tags(&self) -> &[String] {
         &self.tags
+    }
+
+    /// Optional user-selected reminder deadline. Missing metadata means permanently valid.
+    #[must_use]
+    pub fn expires_at_unix_millis(&self) -> Option<u64> {
+        let mut expiry = None;
+        for tag in &self.tags {
+            let Some(value) = tag.strip_prefix(ENTRY_EXPIRY_TAG_PREFIX) else {
+                continue;
+            };
+            let value = value.parse::<u64>().ok().filter(|value| *value > 0)?;
+            if expiry.replace(value).is_some() {
+                return None;
+            }
+        }
+        expiry
     }
 
     /// Entry protection policy and optional secondary-password descriptor.
@@ -1092,9 +1110,9 @@ mod tests {
     };
 
     use super::{
-        EncryptedEntryV1, EntryProtectionDescriptorV1, PAYLOAD_MAGIC, PAYLOAD_PREFIX_LENGTH,
-        PayloadFormatError, SecondaryPasswordDescriptorV1, VaultPayloadV1, decode_payload_v1,
-        encode_payload_v1, entry_encoded_length,
+        ENTRY_EXPIRY_TAG_PREFIX, EncryptedEntryV1, EntryProtectionDescriptorV1, PAYLOAD_MAGIC,
+        PAYLOAD_PREFIX_LENGTH, PayloadFormatError, SecondaryPasswordDescriptorV1, VaultPayloadV1,
+        decode_payload_v1, encode_payload_v1, entry_encoded_length,
     };
 
     fn key_blob(seed: u8) -> AeadBlob {
@@ -1165,6 +1183,42 @@ mod tests {
         assert_eq!(
             decoded.entries()[0].tags(),
             &["fixture".to_owned(), "work".to_owned()]
+        );
+    }
+
+    #[test]
+    fn missing_expiry_is_permanent_and_tagged_expiry_survives_round_trip() {
+        let deadline = 1_800_000_000_000_u64;
+        let expiring = EncryptedEntryV1::new(
+            EntryId::from_u128(3),
+            1_700_000_000_000,
+            1_700_000_000_100,
+            "synthetic expiring entry".to_owned(),
+            String::new(),
+            String::new(),
+            String::new(),
+            vec![format!("{ENTRY_EXPIRY_TAG_PREFIX}{deadline}")],
+            EntryProtectionDescriptorV1::Standard,
+            key_blob(3),
+            secret_blob(3),
+            Vec::new(),
+        )
+        .unwrap_or_else(|error| panic!("expiring entry invalid: {error:?}"));
+        let payload = VaultPayloadV1::new(vec![
+            entry(2, EntryProtectionDescriptorV1::Standard),
+            expiring,
+        ])
+        .unwrap_or_else(|error| panic!("expiry payload invalid: {error:?}"));
+        let decoded = decode_payload_v1(
+            &encode_payload_v1(&payload)
+                .unwrap_or_else(|error| panic!("expiry encoding failed: {error:?}")),
+        )
+        .unwrap_or_else(|error| panic!("expiry decoding failed: {error:?}"));
+
+        assert_eq!(decoded.entries()[0].expires_at_unix_millis(), None);
+        assert_eq!(
+            decoded.entries()[1].expires_at_unix_millis(),
+            Some(deadline)
         );
     }
 

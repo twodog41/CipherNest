@@ -48,6 +48,7 @@ pub struct AuthenticatedEntrySummary {
     name: String,
     username: String,
     secondary_password_protected: bool,
+    expires_at_unix_millis: Option<u64>,
 }
 
 impl AuthenticatedEntrySummary {
@@ -73,6 +74,12 @@ impl AuthenticatedEntrySummary {
     #[must_use]
     pub const fn secondary_password_protected(&self) -> bool {
         self.secondary_password_protected
+    }
+
+    /// Optional reminder deadline; absence means permanently valid.
+    #[must_use]
+    pub const fn expires_at_unix_millis(&self) -> Option<u64> {
+        self.expires_at_unix_millis
     }
 }
 
@@ -685,6 +692,7 @@ where
                     entry.protection(),
                     EntryProtectionDescriptorV1::SecondaryPassword(_)
                 ),
+                expires_at_unix_millis: entry.expires_at_unix_millis(),
             })
             .collect())
     }
@@ -876,6 +884,7 @@ where
         timestamp_unix_millis: u64,
         name: String,
         username: String,
+        expiry_update: Option<Option<u64>>,
         replacement_secret: Option<EntrySecretV1>,
         secondary_password: Option<SecretBytes>,
         audit_event_id: AuditEventId,
@@ -892,7 +901,7 @@ where
         let entry = find_entry(opened, entry_id).ok_or(
             EntryModificationPreparationError::Mutation(VaultMutationErrorV1::EntryNotFound),
         )?;
-        let metadata = EntryMetadataV1::new(
+        let mut metadata = EntryMetadataV1::new(
             name,
             username,
             entry.url_text().to_owned(),
@@ -902,6 +911,15 @@ where
         .map_err(|error| {
             EntryModificationPreparationError::Mutation(VaultMutationErrorV1::Payload(error))
         })?;
+        if let Some(expires_at_unix_millis) = expiry_update {
+            metadata
+                .set_expires_at_unix_millis(expires_at_unix_millis)
+                .map_err(|error| {
+                    EntryModificationPreparationError::Mutation(VaultMutationErrorV1::Payload(
+                        error,
+                    ))
+                })?;
+        }
         let credential = match secondary_password {
             Some(password) => EntryModificationCredentialV1::SecondaryPassword(password),
             None => EntryModificationCredentialV1::Standard,
@@ -2117,6 +2135,7 @@ mod tests {
                 1_700_000_000_004,
                 "renamed synthetic entry".to_owned(),
                 "renamed-user".to_owned(),
+                None,
                 Some(secret("replacement synthetic password")),
                 None,
                 AuditEventId::from_u128(3),
@@ -2186,6 +2205,7 @@ mod tests {
                 1_700_000_000_004,
                 "standard synthetic entry".to_owned(),
                 "synthetic-user".to_owned(),
+                None,
                 Some(secret("replacement synthetic password")),
                 None,
                 AuditEventId::from_u128(4),

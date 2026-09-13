@@ -24,11 +24,11 @@ use mmp_desktop::{
     DesktopSecondaryChallengeError, DesktopSecondaryProtection, DesktopSecurityRuntime,
     DesktopSettingsChangeError, DesktopSettingsUpdate, DesktopVaultCreationError, EntryId,
     HistoryId, HistoryPruneSelectionV1, HistoryReasonV1, LeaseId, LeaseUse, LocalVaultProfile,
-    LockReason, PasswordHistoryPolicyV1, RecoveryRevisionRelation, SecondaryPasswordChallengeError,
-    SecretBytes, ThemeModeV1, VaultSettingsV1, create_local_profile, create_new_vault_v1_at_path,
-    discover_local_profiles, encode_picture_gesture, picture_unlock_image_for_vault,
-    picture_unlock_sidecar_path_for_vault, prepare_default_vault_path,
-    prepare_picture_unlock_image_for_display, recovery_path_for_vault,
+    LockReason, MAX_ENTRY_VALIDITY_DAYS, MIN_ENTRY_VALIDITY_DAYS, PasswordHistoryPolicyV1,
+    RecoveryRevisionRelation, SecondaryPasswordChallengeError, SecretBytes, ThemeModeV1,
+    VaultSettingsV1, create_local_profile, create_new_vault_v1_at_path, discover_local_profiles,
+    encode_picture_gesture, picture_unlock_image_for_vault, picture_unlock_sidecar_path_for_vault,
+    prepare_default_vault_path, prepare_picture_unlock_image_for_display, recovery_path_for_vault,
 };
 use slint::{
     CloseRequestResponse, ComponentHandle, Image, ModelRc, PhysicalPosition, SharedString,
@@ -86,6 +86,7 @@ enum BackendCommand {
         secondary_password: Option<SecretBytes>,
         secondary_confirmation: Option<SecretBytes>,
         secondary_hint: String,
+        validity_days: Option<u32>,
     },
     RequestEdit {
         entry_id: String,
@@ -97,6 +98,7 @@ enum BackendCommand {
         replacement_password: Option<SecretBytes>,
         confirmation: Option<SecretBytes>,
         secondary_password: Option<SecretBytes>,
+        validity_days: Option<u32>,
     },
     RequestDelete {
         entry_id: String,
@@ -216,6 +218,8 @@ struct UiEntryData {
     name: String,
     account: String,
     protected_entry: bool,
+    expiry_text: String,
+    expired: bool,
 }
 
 struct UiAuditEventData {
@@ -253,6 +257,7 @@ struct EntryActionPrompt {
     username: String,
     protected_entry: bool,
     secondary_hint: String,
+    expires_at_unix_millis: Option<u64>,
 }
 
 enum BackendEvent {
@@ -312,6 +317,8 @@ enum BackendEvent {
         username: String,
         protected_entry: bool,
         secondary_hint: String,
+        validity_days: String,
+        expiry_status: String,
     },
     DeleteReady {
         entry_id: String,
@@ -444,6 +451,8 @@ fn clear_quick_panel_view(panel: &QuickPanel, clear_query: bool, status: &str) {
         panel.set_selected_name(SharedString::new());
         panel.set_selected_account(SharedString::new());
         panel.set_selected_protected(false);
+        panel.set_selected_expiry_text(SharedString::new());
+        panel.set_selected_expired(false);
     }
     panel.set_revealed_id(SharedString::new());
     panel.set_revealed_password(SharedString::new());
@@ -951,7 +960,7 @@ fn connect_picture_drop(ui: &AppWindow, picture_gestures: &Rc<RefCell<PictureGes
             ui.set_status_message("图片必须是小于 32 MiB 的本地 PNG 或 JPEG 文件。".into());
             return EventResult::PreventDefault;
         }
-        match Image::load_from_path(path) {
+        match Image::load_from_path(path.as_path()) {
             Ok(image) => {
                 *gesture_state.borrow_mut() = PictureGestureUiState::default();
                 ui.set_picture_setup_image(image);
@@ -1167,7 +1176,18 @@ fn connect_ui_commands(
               protected,
               secondary_password,
               secondary_confirmation,
-              secondary_hint| {
+              secondary_hint,
+              validity_days| {
+            let validity_days = match parse_validity_days(&validity_days) {
+                Ok(days) => days,
+                Err(message) => {
+                    if let Some(ui) = entry_ui.upgrade() {
+                        ui.set_operation_busy(false);
+                        ui.set_status_message(message.into());
+                    }
+                    return false;
+                }
+            };
             let command = BackendCommand::CreateEntry {
                 name: name.to_string(),
                 username: username.to_string(),
@@ -1178,8 +1198,10 @@ fn connect_ui_commands(
                 secondary_confirmation: protected
                     .then(|| SecretBytes::from_utf8(secondary_confirmation.to_string())),
                 secondary_hint: secondary_hint.to_string(),
+                validity_days,
             };
-            if entry_commands.send(command).is_err() {
+            let sent = entry_commands.send(command).is_ok();
+            if !sent {
                 publish_ui(
                     entry_ui.clone(),
                     BackendEvent::Fatal {
@@ -1187,6 +1209,7 @@ fn connect_ui_commands(
                     },
                 );
             }
+            sent
         },
     );
 
@@ -1211,14 +1234,30 @@ fn connect_ui_commands(
     let modify_commands = commands.clone();
     let modify_ui = ui.as_weak();
     ui.on_modify_entry(
-        move |entry_id, name, username, password, confirmation, secondary_password| {
+        move |entry_id,
+              name,
+              username,
+              password,
+              confirmation,
+              secondary_password,
+              validity_days| {
+            let validity_days = match parse_validity_days(&validity_days) {
+                Ok(days) => days,
+                Err(message) => {
+                    if let Some(ui) = modify_ui.upgrade() {
+                        ui.set_operation_busy(false);
+                        ui.set_status_message(message.into());
+                    }
+                    return false;
+                }
+            };
             let replacement_password =
                 (!password.is_empty()).then(|| SecretBytes::from_utf8(password.to_string()));
             let confirmation = (!confirmation.is_empty())
                 .then(|| SecretBytes::from_utf8(confirmation.to_string()));
             let secondary_password = (!secondary_password.is_empty())
                 .then(|| SecretBytes::from_utf8(secondary_password.to_string()));
-            if modify_commands
+            let sent = modify_commands
                 .send(BackendCommand::ModifyEntry {
                     entry_id: entry_id.to_string(),
                     name: name.to_string(),
@@ -1226,9 +1265,10 @@ fn connect_ui_commands(
                     replacement_password,
                     confirmation,
                     secondary_password,
+                    validity_days,
                 })
-                .is_err()
-            {
+                .is_ok();
+            if !sent {
                 publish_ui(
                     modify_ui.clone(),
                     BackendEvent::Fatal {
@@ -1236,6 +1276,7 @@ fn connect_ui_commands(
                     },
                 );
             }
+            sent
         },
     );
 
@@ -2157,6 +2198,7 @@ fn backend_loop(
                 secondary_password,
                 secondary_confirmation,
                 secondary_hint,
+                validity_days,
             }) => {
                 hide_active_reveal(&mut runtime, &mut active_reveal, &ui);
                 if password.expose_secret() != confirmation.expose_secret() {
@@ -2192,7 +2234,8 @@ fn backend_loop(
                         continue;
                     }
                 };
-                let input = DesktopNewEntry::new(name, username, password, secondary);
+                let input = DesktopNewEntry::new(name, username, password, secondary)
+                    .with_validity_days(validity_days);
                 match runtime.create_entry(vault_path, input) {
                     Ok(report) => match runtime.authenticated_entry_summaries() {
                         Ok(summaries) => publish_ui(
@@ -2246,16 +2289,22 @@ fn backend_loop(
                     continue;
                 };
                 match entry_action_prompt(&mut runtime, entry_id) {
-                    Ok(prompt) => publish_ui(
-                        ui.clone(),
-                        BackendEvent::EditReady {
-                            entry_id: opaque_id_text(prompt.entry_id.into_bytes()),
-                            name: prompt.name,
-                            username: prompt.username,
-                            protected_entry: prompt.protected_entry,
-                            secondary_hint: prompt.secondary_hint,
-                        },
-                    ),
+                    Ok(prompt) => {
+                        let (validity_days, expiry_status) =
+                            editable_expiry(prompt.expires_at_unix_millis);
+                        publish_ui(
+                            ui.clone(),
+                            BackendEvent::EditReady {
+                                entry_id: opaque_id_text(prompt.entry_id.into_bytes()),
+                                name: prompt.name,
+                                username: prompt.username,
+                                protected_entry: prompt.protected_entry,
+                                secondary_hint: prompt.secondary_hint,
+                                validity_days,
+                                expiry_status,
+                            },
+                        )
+                    }
                     Err(()) => publish_runtime_operation_failure(
                         &runtime,
                         &mut unlocked,
@@ -2302,6 +2351,7 @@ fn backend_loop(
                 replacement_password,
                 confirmation,
                 secondary_password,
+                validity_days,
             }) => {
                 hide_active_reveal(&mut runtime, &mut active_reveal, &ui);
                 let passwords_match = match (&replacement_password, &confirmation) {
@@ -2335,7 +2385,8 @@ fn backend_loop(
                     username,
                     replacement_password,
                     secondary_password,
-                );
+                )
+                .with_validity_days(validity_days);
                 match runtime.modify_entry(vault_path, update) {
                     Ok(report) => match runtime.authenticated_entry_summaries() {
                         Ok(summaries) => publish_ui(
@@ -3657,18 +3708,24 @@ fn selected_profile_event(profile: &LocalVaultProfile) -> BackendEvent {
 }
 
 fn entry_summaries_to_ui(summaries: Vec<AuthenticatedEntrySummary>) -> Vec<UiEntryData> {
+    let now = system_unix_millis();
     summaries
         .into_iter()
-        .map(|entry| UiEntryData {
-            id: opaque_id_text(entry.entry_id().into_bytes()),
-            initial: entry
-                .name()
-                .chars()
-                .next()
-                .map_or_else(|| "?".to_owned(), |value| value.to_uppercase().to_string()),
-            name: entry.name().to_owned(),
-            account: entry.username().to_owned(),
-            protected_entry: entry.secondary_password_protected(),
+        .map(|entry| {
+            let (expiry_text, expired) = expiry_display(entry.expires_at_unix_millis(), now);
+            UiEntryData {
+                id: opaque_id_text(entry.entry_id().into_bytes()),
+                initial: entry
+                    .name()
+                    .chars()
+                    .next()
+                    .map_or_else(|| "?".to_owned(), |value| value.to_uppercase().to_string()),
+                name: entry.name().to_owned(),
+                account: entry.username().to_owned(),
+                protected_entry: entry.secondary_password_protected(),
+                expiry_text,
+                expired,
+            }
         })
         .collect()
 }
@@ -3742,7 +3799,7 @@ fn audit_event_details(event_type: AuditEventTypeV1, fields: AuditChangedFieldsV
         (AuditChangedFieldsV1::USERNAME, "账号"),
         (AuditChangedFieldsV1::URL_TEXT, "网址"),
         (AuditChangedFieldsV1::NOTES, "备注"),
-        (AuditChangedFieldsV1::TAGS, "标签"),
+        (AuditChangedFieldsV1::TAGS, "标签/有效期"),
         (AuditChangedFieldsV1::PROTECTION, "二级保护"),
         (AuditChangedFieldsV1::SECONDARY_HINT, "二级密码提示"),
         (AuditChangedFieldsV1::PASSWORD, "密码"),
@@ -3774,6 +3831,91 @@ fn format_unix_millis(value: u64) -> String {
         )
 }
 
+const MILLIS_PER_DAY: u64 = 24 * 60 * 60 * 1_000;
+
+fn system_unix_millis() -> Option<u64> {
+    u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .ok()
+}
+
+fn parse_validity_days(value: &str) -> Result<Option<u32>, &'static str> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let days = value
+        .parse::<u32>()
+        .map_err(|_| "有效天数必须是整数；留空表示永久有效。")?;
+    if !(MIN_ENTRY_VALIDITY_DAYS..=MAX_ENTRY_VALIDITY_DAYS).contains(&days) {
+        return Err("有效天数须在 1 至 3650 之间；留空表示永久有效。");
+    }
+    Ok(Some(days))
+}
+
+fn expiry_display(expires_at: Option<u64>, now: Option<u64>) -> (String, bool) {
+    match expires_at {
+        None => ("永久有效".to_owned(), false),
+        Some(expires_at) if now.is_some_and(|now| now >= expires_at) => (
+            format!(
+                "以用户设置日期为参考，该密码已过期（{}）",
+                format_expiry_date(expires_at)
+            ),
+            true,
+        ),
+        Some(expires_at) => (format!("有效至 {}", format_expiry_date(expires_at)), false),
+    }
+}
+
+fn editable_expiry(expires_at: Option<u64>) -> (String, String) {
+    let Some(expires_at) = expires_at else {
+        return (String::new(), "未设置有效日期，默认永久有效。".to_owned());
+    };
+    let Some(now) = system_unix_millis() else {
+        return (
+            String::new(),
+            format!(
+                "系统时间不可用；原有效日期为 {}。",
+                format_expiry_date(expires_at)
+            ),
+        );
+    };
+    if now >= expires_at {
+        return (
+            String::new(),
+            format!(
+                "以用户设置日期为参考，该密码已过期（{}）；填写新天数或留空改为永久。",
+                format_expiry_date(expires_at)
+            ),
+        );
+    }
+    let remaining_days = (expires_at - now - 1) / MILLIS_PER_DAY + 1;
+    (
+        remaining_days.to_string(),
+        format!(
+            "当前有效至 {}；保存时按剩余天数重新计算。",
+            format_expiry_date(expires_at)
+        ),
+    )
+}
+
+fn format_expiry_date(value: u64) -> String {
+    UNIX_EPOCH
+        .checked_add(Duration::from_millis(value))
+        .map_or_else(
+            || "日期不可用".to_owned(),
+            |value| {
+                DateTime::<Local>::from(value)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            },
+        )
+}
+
 fn entry_action_prompt(
     runtime: &mut DesktopSecurityRuntime,
     entry_id: EntryId,
@@ -3797,6 +3939,7 @@ fn entry_action_prompt(
         username: summary.username().to_owned(),
         protected_entry,
         secondary_hint,
+        expires_at_unix_millis: summary.expires_at_unix_millis(),
     })
 }
 
@@ -3894,6 +4037,9 @@ const fn entry_creation_error_message(error: &DesktopEntryCreationError) -> &'st
             "保存位置与当前解锁的保险库不一致，已拒绝写入。"
         }
         DesktopEntryCreationError::InvalidSystemTime => "系统时间不可用，未保存密码档。",
+        DesktopEntryCreationError::InvalidValidityDays => {
+            "有效天数须在 1 至 3650 之间，未保存密码档。"
+        }
         DesktopEntryCreationError::IdentifierGenerationFailed => {
             "Windows 安全随机源未能生成档案标识，未保存密码档。"
         }
@@ -3931,6 +4077,9 @@ const fn entry_modification_error_message(error: &DesktopEntryModificationError)
             "保存位置与当前解锁的保险库不一致，已拒绝修改。"
         }
         DesktopEntryModificationError::InvalidSystemTime => "系统时间不可用，未修改密码档。",
+        DesktopEntryModificationError::InvalidValidityDays => {
+            "有效天数须在 1 至 3650 之间，未修改密码档。"
+        }
         DesktopEntryModificationError::IdentifierGenerationFailed => {
             "Windows 安全随机源未能生成事务标识，未修改密码档。"
         }
@@ -4197,6 +4346,7 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                 message,
             } => {
                 let protected_count = entries.iter().filter(|entry| entry.protected_entry).count();
+                let expired_count = entries.iter().filter(|entry| entry.expired).count();
                 let entry_count = entries.len();
                 let model = entries.into_iter().map(|entry| UiEntrySummary {
                     id: entry.id.into(),
@@ -4204,13 +4354,23 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                     name: entry.name.into(),
                     account: entry.account.into(),
                     protected_entry: entry.protected_entry,
+                    expiry_text: entry.expiry_text.into(),
+                    expired: entry.expired,
                 });
                 ui.set_entry_summaries(ModelRc::new(VecModel::from_iter(model)));
                 ui.set_entry_count(saturating_slint_int(entry_count));
                 ui.set_visible_entry_count(saturating_slint_int(entry_count));
                 ui.set_protected_entry_count(saturating_slint_int(protected_count));
+                ui.set_expired_entry_count(saturating_slint_int(expired_count));
                 ui.set_vault_revision(saturating_slint_revision(revision));
-                ui.set_status_message(message.into());
+                ui.set_status_message(if expired_count == 0 {
+                    message.into()
+                } else {
+                    format!(
+                        "{message} 提醒：以用户设置日期为参考，已有 {expired_count} 个密码过期。"
+                    )
+                    .into()
+                });
                 ui.set_vault_exists(true);
                 ui.set_backend_ready(true);
                 ui.set_operation_busy(false);
@@ -4252,6 +4412,8 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                     name: entry.name.into(),
                     account: entry.account.into(),
                     protected_entry: entry.protected_entry,
+                    expiry_text: entry.expiry_text.into(),
+                    expired: entry.expired,
                 });
                 ui.set_entry_summaries(ModelRc::new(VecModel::from_iter(model)));
                 ui.set_visible_entry_count(saturating_slint_int(visible_count));
@@ -4320,6 +4482,8 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                 username,
                 protected_entry,
                 secondary_hint,
+                validity_days,
+                expiry_status,
             } => {
                 clear_reveal_view(&ui);
                 ui.set_edit_entry_id(entry_id.into());
@@ -4327,6 +4491,8 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                 ui.set_edit_entry_username(username.into());
                 ui.set_edit_entry_protected(protected_entry);
                 ui.set_edit_secondary_hint(secondary_hint.into());
+                ui.set_edit_entry_validity_days(validity_days.into());
+                ui.set_edit_entry_expiry_status(expiry_status.into());
                 ui.set_edit_open(true);
                 ui.set_operation_busy(false);
                 ui.set_status_message("可以修改名称、账号或设置新密码。".into());
@@ -4503,6 +4669,8 @@ fn publish_quick_panel(panel: slint::Weak<QuickPanel>, event: QuickPanelEvent) {
                     name: entry.name.into(),
                     account: entry.account.into(),
                     protected_entry: entry.protected_entry,
+                    expiry_text: entry.expiry_text.into(),
+                    expired: entry.expired,
                 });
                 panel.set_results(ModelRc::new(VecModel::from_iter(model)));
                 panel.set_result_count(saturating_slint_int(count));
@@ -4559,6 +4727,7 @@ fn clear_authenticated_view(ui: &AppWindow) {
     ui.set_entry_count(0);
     ui.set_visible_entry_count(0);
     ui.set_protected_entry_count(0);
+    ui.set_expired_entry_count(0);
     ui.set_vault_revision(0);
     ui.set_search_query("".into());
     ui.set_new_entry_open(false);
@@ -4599,6 +4768,8 @@ fn clear_edit_view(ui: &AppWindow) {
     ui.set_edit_entry_username("".into());
     ui.set_edit_entry_protected(false);
     ui.set_edit_secondary_hint("".into());
+    ui.set_edit_entry_validity_days("".into());
+    ui.set_edit_entry_expiry_status("".into());
 }
 
 fn clear_history_reveal_view(ui: &AppWindow) {
@@ -4654,7 +4825,7 @@ mod tests {
 
     use super::{
         BallPositionV1, clamp_ball_coordinates, opaque_id_text, parse_ball_position,
-        parse_entry_id, quick_panel_coordinates,
+        parse_entry_id, parse_validity_days, quick_panel_coordinates,
     };
 
     #[test]
@@ -4666,6 +4837,15 @@ mod tests {
         );
         assert_eq!(parse_entry_id("00000000000000000000000000000000"), None);
         assert_eq!(parse_entry_id("not-an-entry-id"), None);
+    }
+
+    #[test]
+    fn validity_days_accepts_custom_range_and_blank_permanent_value() {
+        assert_eq!(parse_validity_days(""), Ok(None));
+        assert_eq!(parse_validity_days(" 90 "), Ok(Some(90)));
+        assert!(parse_validity_days("0").is_err());
+        assert!(parse_validity_days("3651").is_err());
+        assert!(parse_validity_days("九十").is_err());
     }
 
     #[test]

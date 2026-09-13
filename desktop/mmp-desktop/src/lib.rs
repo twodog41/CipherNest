@@ -68,6 +68,10 @@ pub const MAX_MASTER_PASSWORD_BYTES: usize = 1_024;
 pub const MIN_GENERATED_PASSWORD_LENGTH: usize = 8;
 /// Largest password accepted by the local generator.
 pub const MAX_GENERATED_PASSWORD_LENGTH: usize = 128;
+/// Smallest user-selectable password validity period.
+pub const MIN_ENTRY_VALIDITY_DAYS: u32 = 1;
+/// Largest user-selectable password validity period (ten years).
+pub const MAX_ENTRY_VALIDITY_DAYS: u32 = 3_650;
 /// Minimum number of image regions required by the optional picture-unlock gesture.
 pub const MIN_PICTURE_GESTURE_POINTS: usize = 6;
 /// Maximum number of image regions accepted by the optional picture-unlock gesture.
@@ -286,6 +290,13 @@ pub struct DesktopNewEntry {
     username: String,
     password: SecretBytes,
     secondary: Option<DesktopSecondaryProtection>,
+    validity_days: Option<u32>,
+}
+
+enum DesktopExpiryUpdate {
+    Keep,
+    Permanent,
+    ValidForDays(u32),
 }
 
 /// Owned entry-modification request crossing from the UI into the desktop security runtime.
@@ -295,6 +306,7 @@ pub struct DesktopEntryUpdate {
     username: String,
     replacement_password: Option<SecretBytes>,
     secondary_password: Option<SecretBytes>,
+    expiry_update: DesktopExpiryUpdate,
 }
 
 /// User settings selected by the authenticated desktop UI.
@@ -373,7 +385,18 @@ impl DesktopEntryUpdate {
             username,
             replacement_password,
             secondary_password,
+            expiry_update: DesktopExpiryUpdate::Keep,
         }
+    }
+
+    /// Replaces the existing deadline; `None` makes the entry permanently valid.
+    #[must_use]
+    pub fn with_validity_days(mut self, validity_days: Option<u32>) -> Self {
+        self.expiry_update = validity_days.map_or(
+            DesktopExpiryUpdate::Permanent,
+            DesktopExpiryUpdate::ValidForDays,
+        );
+        self
     }
 }
 
@@ -409,7 +432,15 @@ impl DesktopNewEntry {
             username,
             password,
             secondary,
+            validity_days: None,
         }
+    }
+
+    /// Adds an optional validity reminder period; `None` remains permanently valid.
+    #[must_use]
+    pub fn with_validity_days(mut self, validity_days: Option<u32>) -> Self {
+        self.validity_days = validity_days;
+        self
     }
 }
 
@@ -437,6 +468,8 @@ pub enum DesktopEntryCreationError {
     VaultPathMismatch,
     /// The system clock could not provide a supported positive Unix timestamp.
     InvalidSystemTime,
+    /// The requested validity period is outside 1–3650 days or overflows the clock.
+    InvalidValidityDays,
     /// Windows CNG did not provide two fresh nonzero identifiers.
     IdentifierGenerationFailed,
     /// User-visible metadata exceeded a fixed v1 limit or omitted the required name.
@@ -464,6 +497,8 @@ pub enum DesktopEntryModificationError {
     VaultPathMismatch,
     /// The system clock could not provide a supported positive Unix timestamp.
     InvalidSystemTime,
+    /// The requested validity period is outside 1–3650 days or overflows the clock.
+    InvalidValidityDays,
     /// Windows CNG did not provide fresh nonzero transaction identifiers.
     IdentifierGenerationFailed,
     /// The replacement password was empty, invalid text, or exceeded the fixed limit.
@@ -1896,11 +1931,13 @@ impl DesktopSecurityRuntime {
         }
         let timestamp_unix_millis =
             unix_timestamp_millis().ok_or(DesktopEntryCreationError::InvalidSystemTime)?;
+        let expires_at_unix_millis = validity_deadline(timestamp_unix_millis, input.validity_days)
+            .map_err(|()| DesktopEntryCreationError::InvalidValidityDays)?;
         let mut random = WindowsCngRandomSource;
         let entry_id = next_entry_id(&mut random)?;
         let audit_event_id = next_audit_event_id(&mut random, Some(entry_id))
             .ok_or(DesktopEntryCreationError::IdentifierGenerationFailed)?;
-        let metadata = EntryMetadataV1::new(
+        let mut metadata = EntryMetadataV1::new(
             input.name,
             input.username,
             String::new(),
@@ -1908,6 +1945,9 @@ impl DesktopSecurityRuntime {
             Vec::new(),
         )
         .map_err(DesktopEntryCreationError::Metadata)?;
+        metadata
+            .set_expires_at_unix_millis(expires_at_unix_millis)
+            .map_err(DesktopEntryCreationError::Metadata)?;
         let secret =
             EntrySecretV1::new(input.password, None).map_err(DesktopEntryCreationError::Secret)?;
         let protection = match input.secondary {
@@ -1988,6 +2028,15 @@ impl DesktopSecurityRuntime {
         }
         let timestamp_unix_millis =
             unix_timestamp_millis().ok_or(DesktopEntryModificationError::InvalidSystemTime)?;
+        let expiry_update = match input.expiry_update {
+            DesktopExpiryUpdate::Keep => None,
+            DesktopExpiryUpdate::Permanent => Some(None),
+            DesktopExpiryUpdate::ValidForDays(days) => Some(Some(
+                validity_deadline(timestamp_unix_millis, Some(days))
+                    .map_err(|()| DesktopEntryModificationError::InvalidValidityDays)?
+                    .ok_or(DesktopEntryModificationError::InvalidValidityDays)?,
+            )),
+        };
         let mut random = WindowsCngRandomSource;
         let (audit_event_id, history_id, prune_audit_event_id) =
             next_modification_ids(&mut random, input.entry_id)?;
@@ -2004,6 +2053,7 @@ impl DesktopSecurityRuntime {
                 timestamp_unix_millis,
                 input.name,
                 input.username,
+                expiry_update,
                 replacement_secret,
                 input.secondary_password,
                 audit_event_id,
@@ -2760,6 +2810,20 @@ fn unix_timestamp_millis() -> Option<u64> {
     Some(milliseconds)
 }
 
+fn validity_deadline(now_unix_millis: u64, days: Option<u32>) -> Result<Option<u64>, ()> {
+    let Some(days) = days else {
+        return Ok(None);
+    };
+    if !(MIN_ENTRY_VALIDITY_DAYS..=MAX_ENTRY_VALIDITY_DAYS).contains(&days) {
+        return Err(());
+    }
+    u64::from(days)
+        .checked_mul(24 * 60 * 60 * 1_000)
+        .and_then(|duration| now_unix_millis.checked_add(duration))
+        .map(Some)
+        .ok_or(())
+}
+
 fn next_inactivity_deadline(now: Instant, auto_lock_seconds: u32) -> Option<Instant> {
     now.checked_add(Duration::from_secs(u64::from(auto_lock_seconds)))
 }
@@ -2893,7 +2957,7 @@ mod tests {
         inactivity_deadline_elapsed, inspect_recovery_v1, next_inactivity_deadline,
         persist_new_vault_v1_atomically, persist_next_vault_revision_with_recovery,
         persist_next_vault_revision_with_recovery_and_hook, preferred_picture_unlock_image_path,
-        recovery_path_for_vault, restore_confirmed_recovery_v1,
+        recovery_path_for_vault, restore_confirmed_recovery_v1, validity_deadline,
     };
 
     struct SyntheticRandom(u8);
@@ -2921,6 +2985,15 @@ mod tests {
             .unwrap_or_else(|| panic!("bounded pre-deadline overflowed"));
         assert!(!inactivity_deadline_elapsed(deadline, before));
         assert!(inactivity_deadline_elapsed(deadline, deadline));
+    }
+
+    #[test]
+    fn validity_deadline_is_optional_bounded_and_overflow_safe() {
+        assert_eq!(validity_deadline(1_000, None), Ok(None));
+        assert_eq!(validity_deadline(1_000, Some(1)), Ok(Some(86_401_000)));
+        assert!(validity_deadline(1_000, Some(0)).is_err());
+        assert!(validity_deadline(1_000, Some(3_651)).is_err());
+        assert!(validity_deadline(u64::MAX, Some(1)).is_err());
     }
 
     #[test]

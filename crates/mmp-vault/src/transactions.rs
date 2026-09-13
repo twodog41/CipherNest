@@ -8,7 +8,7 @@ use mmp_crypto::{
 use mmp_domain::{AuditEventId, CryptographicRandomSource, EntryId, HistoryId, VaultId};
 
 use crate::codec::replace_vault_payload_with_authenticated_root_v1;
-use crate::payload::EncryptedEntryPartsV1;
+use crate::payload::{ENTRY_EXPIRY_TAG_PREFIX, EncryptedEntryPartsV1};
 use crate::{
     AuditChangedFieldsV1, AuditEventTypeV1, AuditEventV1, AuditLogError, EncryptedEntryV1,
     EntryCryptographicError, EntryProtectionDescriptorV1, EntrySecretV1, HistoryReasonV1,
@@ -114,6 +114,27 @@ impl EntryMetadataV1 {
             notes,
             tags,
         })
+    }
+
+    /// Sets or clears the optional reminder deadline without changing the v1 file layout.
+    pub fn set_expires_at_unix_millis(
+        &mut self,
+        expires_at_unix_millis: Option<u64>,
+    ) -> Result<(), PayloadFormatError> {
+        self.tags
+            .retain(|tag| !tag.starts_with(ENTRY_EXPIRY_TAG_PREFIX));
+        if let Some(value) = expires_at_unix_millis {
+            if value == 0 {
+                return Err(PayloadFormatError::InvalidTimestamp);
+            }
+            if self.tags.len() >= MAX_TAG_COUNT {
+                return Err(PayloadFormatError::TooManyTags);
+            }
+            self.tags.push(format!("{ENTRY_EXPIRY_TAG_PREFIX}{value}"));
+            self.tags
+                .sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        }
+        Ok(())
     }
 }
 
