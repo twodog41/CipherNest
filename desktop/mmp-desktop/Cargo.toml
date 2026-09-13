@@ -1,0 +1,16 @@
+[package]
+name = "mmp-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mmp-app = { path = "../../crates/mmp-app" }
+mmp-crypto = { path = "../../crates/mmp-crypto" }
+mmp-domain = { path = "../../crates/mmp-domain" }
+mmp-platform-windows = { path = "../../crates/mmp-platform-windows" }
+mmp-vault = { path = "../../crates/mmp-vault" }
+
+[lints]
+workspace = true

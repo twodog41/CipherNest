@@ -1,0 +1,2884 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct UiEntrySummary {
+    id: string,
+    initial: string,
+    name: string,
+    account: string,
+    protected-entry: bool,
+}
+
+export struct UiAuditEvent {
+    sequence: int,
+    timestamp: string,
+    event-type: string,
+    subject: string,
+    details: string,
+    warning: bool,
+}
+
+export struct UiHistorySummary {
+    id: string,
+    timestamp: string,
+    reason: string,
+}
+
+export struct UiVaultProfile {
+    id: string,
+    name: string,
+    picture-available: bool,
+}
+
+component MotionSwitch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> effects-enabled: true;
+    in property <color> accent: #7c6cf2;
+    callback toggled(bool);
+
+    width: 48px;
+    height: 26px;
+    border-radius: 13px;
+    background: root.checked ? root.accent : #596174;
+    border-width: 1px;
+    border-color: root.checked ? root.accent : #747d91;
+    animate background, border-color {
+        duration: root.effects-enabled ? 180ms : 0ms;
+        easing: ease-out;
+    }
+
+    Rectangle {
+        x: root.checked ? 24px : 3px;
+        y: 3px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: white;
+        drop-shadow-color: #00000055;
+        drop-shadow-blur: 5px;
+        drop-shadow-offset-y: 2px;
+        animate x {
+            duration: root.effects-enabled ? 190ms : 0ms;
+            easing: ease-in-out;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+component SoftButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> effects-enabled: true;
+    in property <bool> enabled: true;
+    in property <color> accent: #7c6cf2;
+    in property <color> text-color: #f7f8fd;
+    callback clicked;
+
+    min-width: 48px;
+    height: 40px;
+    border-radius: 12px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: root.danger
+        ? (touch.has-hover ? #dc5f72 : #c94d62)
+        : root.primary
+            ? (touch.has-hover ? root.accent.brighter(0.12) : root.accent)
+            : (touch.has-hover ? #ffffff18 : #ffffff0c);
+    border-width: root.primary || root.danger ? 0px : 1px;
+    border-color: #ffffff1d;
+    drop-shadow-color: root.primary && touch.has-hover ? root.accent.with-alpha(0.35) : transparent;
+    drop-shadow-blur: touch.has-hover && root.effects-enabled ? 14px : 0px;
+    animate background, drop-shadow-blur {
+        duration: root.effects-enabled ? 160ms : 0ms;
+        easing: ease-out;
+    }
+
+    Text {
+        text: root.text;
+        color: root.text-color;
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> short-label;
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> effects-enabled: true;
+    in property <color> accent: #7c6cf2;
+    in property <color> primary-text: #f7f8fd;
+    in property <color> secondary-text: #9da6b9;
+    callback clicked;
+
+    height: 46px;
+    border-radius: 13px;
+    background: root.selected ? root.accent.with-alpha(0.16) : touch.has-hover ? #ffffff0c : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: root.accent.with-alpha(0.28);
+    animate background, border-color {
+        duration: root.effects-enabled ? 170ms : 0ms;
+        easing: ease-out;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 9px;
+            background: root.selected ? root.accent : #ffffff0e;
+            Text {
+                text: root.short-label;
+                color: root.selected ? white : root.secondary-text;
+                font-size: 12px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.selected ? root.primary-text : root.secondary-text;
+            font-size: 14px;
+            font-weight: root.selected ? 650 : 500;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component EntryCard inherits Rectangle {
+    in property <string> entry-id;
+    in property <string> initial;
+    in property <string> name;
+    in property <string> account;
+    in property <string> tag;
+    in property <bool> protected-entry: false;
+    in property <bool> revealed: false;
+    in property <string> revealed-password;
+    in property <bool> busy: false;
+    in property <bool> effects-enabled: true;
+    in property <color> accent: #7c6cf2;
+    in property <color> panel: #171d2d;
+    in property <color> panel-hover: #1c2436;
+    in property <color> primary-text: #f7f8fd;
+    in property <color> secondary-text: #9da6b9;
+    callback reveal-requested(string);
+    callback copy-requested(string);
+    callback edit-requested(string);
+    callback delete-requested(string);
+    property <bool> compact: root.width < 880px;
+
+    height: 76px;
+    border-radius: 16px;
+    background: touch.has-hover ? root.panel-hover : root.panel;
+    border-width: 1px;
+    border-color: touch.has-hover ? root.accent.with-alpha(0.42) : #ffffff0d;
+    drop-shadow-color: touch.has-hover && root.effects-enabled ? #00000055 : transparent;
+    drop-shadow-blur: touch.has-hover && root.effects-enabled ? 12px : 0px;
+    animate background, border-color, drop-shadow-blur {
+        duration: root.effects-enabled ? 180ms : 0ms;
+        easing: ease-out;
+    }
+
+    touch := TouchArea { }
+    HorizontalLayout {
+        padding: root.compact ? 10px : 14px;
+        spacing: root.compact ? 8px : 12px;
+        Rectangle {
+            width: root.compact ? 42px : 46px;
+            height: root.compact ? 42px : 46px;
+            border-radius: 14px;
+            background: @linear-gradient(145deg, root.accent, root.accent.darker(0.3));
+            Text {
+                text: root.initial;
+                color: white;
+                font-size: 18px;
+                font-weight: 800;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            width: root.compact ? 140px : 180px;
+            spacing: 3px;
+            Text { text: root.name; color: root.primary-text; font-size: 15px; font-weight: 650; overflow: elide; }
+            Text { text: root.account; color: root.secondary-text; font-size: 12px; overflow: elide; }
+        }
+        Rectangle { horizontal-stretch: 1; background: transparent; }
+        Rectangle {
+            width: root.compact ? (protected-entry ? 70px : 58px) : (protected-entry ? 88px : 64px);
+            height: 27px;
+            border-radius: 9px;
+            background: protected-entry ? #f2b84b1d : root.accent.with-alpha(0.12);
+            Text {
+                text: protected-entry ? (root.compact ? "二级" : "二级保护") : root.tag;
+                color: protected-entry ? #f4c76f : root.accent.brighter(0.25);
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            width: root.compact ? 90px : 150px;
+            clip: true;
+            background: transparent;
+            Text {
+                text: root.revealed ? root.revealed-password : "••••••••••";
+                color: root.revealed ? root.primary-text : root.secondary-text;
+                font-size: root.revealed ? 13px : 15px;
+                letter-spacing: root.revealed ? 0px : 1px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        SoftButton {
+            width: root.compact ? 56px : 66px;
+            text: root.revealed ? "隐藏" : "查看";
+            accent: root.accent;
+            text-color: root.primary-text;
+            effects-enabled: root.effects-enabled;
+            enabled: !root.busy;
+            clicked => { root.reveal-requested(root.entry-id); }
+        }
+        SoftButton {
+            width: root.compact ? 56px : 66px;
+            text: "复制";
+            primary: true;
+            accent: root.accent;
+            effects-enabled: root.effects-enabled;
+            enabled: root.revealed && !root.busy;
+            clicked => { root.copy-requested(root.entry-id); }
+        }
+        SoftButton {
+            width: root.compact ? 56px : 66px;
+            text: "修改";
+            accent: root.accent;
+            text-color: root.primary-text;
+            effects-enabled: root.effects-enabled;
+            enabled: !root.busy;
+            clicked => { root.edit-requested(root.entry-id); }
+        }
+        SoftButton {
+            width: root.compact ? 56px : 66px;
+            text: "删除";
+            danger: true;
+            accent: root.accent;
+            effects-enabled: root.effects-enabled;
+            enabled: !root.busy;
+            clicked => { root.delete-requested(root.entry-id); }
+        }
+    }
+}
+
+component StatCard inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    in property <string> note;
+    in property <color> accent: #7c6cf2;
+    in property <color> panel: #171d2d;
+    in property <color> primary-text: #f7f8fd;
+    in property <color> secondary-text: #9da6b9;
+
+    height: 116px;
+    border-radius: 18px;
+    background: root.panel;
+    border-width: 1px;
+    border-color: #ffffff0d;
+    VerticalLayout {
+        padding: 17px;
+        spacing: 5px;
+        Text { text: root.label; color: root.secondary-text; font-size: 12px; }
+        Text { text: root.value; color: root.primary-text; font-size: 27px; font-weight: 750; }
+        Text { text: root.note; color: root.accent.brighter(0.2); font-size: 11px; }
+    }
+}
+
+component SettingsRow inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <color> panel: #171d2d;
+    in property <color> primary-text: #f7f8fd;
+    in property <color> secondary-text: #9da6b9;
+    height: 76px;
+    border-radius: 14px;
+    background: root.panel;
+    border-width: 1px;
+    border-color: #ffffff0d;
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            Text { text: root.title; color: root.primary-text; font-size: 14px; font-weight: 600; }
+            Text { text: root.description; color: root.secondary-text; font-size: 11px; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            @children
+        }
+    }
+}
+
+export component FloatingBall inherits Window {
+    title: "CipherNest 悬浮球";
+    icon: @image-url("../assets/logo.svg");
+    always-on-top: true;
+    no-frame: true;
+    preferred-width: 56px;
+    preferred-height: 56px;
+    min-width: 56px;
+    min-height: 56px;
+    max-width: 56px;
+    max-height: 56px;
+    background: transparent;
+
+    in property <bool> locked: true;
+    in property <bool> panel-visible: false;
+    in property <color> accent: #796cf2;
+    in property <bool> effects-enabled: true;
+    in-out property <bool> drag-started: false;
+    callback toggle-panel();
+    callback drag-window();
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 52px;
+        height: 52px;
+        border-radius: 26px;
+        background: touch.pressed ? #252d40 : touch.has-hover ? #303a52 : #182033;
+        border-width: 2px;
+        border-color: root.panel-visible ? root.accent.brighter(0.25) : root.locked ? #e8ae62 : root.accent;
+        opacity: touch.has-hover || touch.pressed ? 0.98 : 0.72;
+        drop-shadow-color: touch.has-hover && root.effects-enabled ? root.accent.with-alpha(0.38) : #00000055;
+        drop-shadow-blur: touch.has-hover && root.effects-enabled ? 14px : 7px;
+        animate opacity, background, border-color, drop-shadow-blur {
+            duration: root.effects-enabled ? 160ms : 0ms;
+            easing: ease-out;
+        }
+        Image {
+            x: 12px;
+            y: 12px;
+            width: 28px;
+            height: 28px;
+            source: @image-url("../assets/logo.svg");
+            image-fit: contain;
+        }
+        Rectangle {
+            x: 36px;
+            y: 36px;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: #111827;
+            background: root.locked ? #e8ae62 : #70d7a5;
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down { root.drag-started = false; }
+            }
+            moved => {
+                if !root.drag-started &&
+                    (touch.mouse-x > touch.pressed-x + 4px || touch.mouse-x + 4px < touch.pressed-x ||
+                     touch.mouse-y > touch.pressed-y + 4px || touch.mouse-y + 4px < touch.pressed-y) {
+                    root.drag-started = true;
+                    root.drag-window();
+                }
+            }
+            clicked => { if !root.drag-started { root.toggle-panel(); } }
+        }
+    }
+}
+
+export component QuickPanel inherits Window {
+    title: "CipherNest 快速面板";
+    icon: @image-url("../assets/logo.svg");
+    always-on-top: true;
+    no-frame: true;
+    preferred-width: 430px;
+    preferred-height: 560px;
+    min-width: 430px;
+    min-height: 560px;
+    max-width: 430px;
+    max-height: 560px;
+    background: transparent;
+
+    in property <bool> locked: true;
+    in property <bool> dark-mode: true;
+    in property <bool> effects-enabled: true;
+    in property <color> accent: #796cf2;
+    in-out property <bool> busy: false;
+    in-out property <string> query: "";
+    in-out property <[UiEntrySummary]> results: [];
+    in-out property <int> result-count: 0;
+    in-out property <string> selected-id: "";
+    in-out property <string> selected-name: "";
+    in-out property <string> selected-account: "";
+    in-out property <bool> selected-protected: false;
+    in-out property <string> revealed-id: "";
+    in-out property <string> revealed-password: "";
+    in-out property <bool> secondary-open: false;
+    in-out property <string> secondary-hint: "";
+    in-out property <string> secondary-input: "";
+    in-out property <bool> edit-open: false;
+    in-out property <string> edit-password: "";
+    in-out property <string> edit-confirmation: "";
+    in-out property <string> edit-secondary: "";
+    in-out property <string> status-text: "点击悬浮球可随时收起";
+
+    callback close-panel();
+    callback show-main();
+    callback search(string);
+    callback request-reveal(string);
+    callback submit-secondary(string, string);
+    callback copy-revealed(string);
+    callback hide-sensitive();
+    callback save-password(string, string, string, string);
+    callback activity();
+
+    property <color> page-background: root.dark-mode ? #0c1220 : #eef2f8;
+    property <color> panel-background: root.dark-mode ? #171e2e : #ffffff;
+    property <color> primary-text: root.dark-mode ? #f6f7fb : #182034;
+    property <color> secondary-text: root.dark-mode ? #9da6b9 : #667085;
+    property <color> hairline: root.dark-mode ? #ffffff14 : #15213a18;
+
+    Rectangle {
+        border-radius: 22px;
+        background: root.page-background;
+        border-width: 1px;
+        border-color: root.accent.with-alpha(0.38);
+        drop-shadow-color: #00000088;
+        drop-shadow-blur: root.effects-enabled ? 24px : 0px;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            HorizontalLayout {
+                alignment: center;
+                Text { text: root.locked ? "快速面板 · 已锁定" : "快速查找"; color: root.primary-text; font-size: 18px; font-weight: 750; horizontal-stretch: 1; }
+                SoftButton { width: 62px; text: "主界面"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.show-main(); } }
+                SoftButton { width: 54px; text: "收起"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.close-panel(); } }
+            }
+
+            if root.locked : Rectangle {
+                vertical-stretch: 1;
+                border-radius: 16px;
+                background: root.panel-background;
+                border-width: 1px;
+                border-color: root.hairline;
+                VerticalLayout {
+                    padding: 22px;
+                    alignment: center;
+                    spacing: 12px;
+                    Text { text: "保险库已锁定"; color: #e8ae62; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
+                    Text { text: "锁定时不会显示项目名称、最近记录或搜索词。"; color: root.secondary-text; font-size: 11px; wrap: word-wrap; horizontal-alignment: center; }
+                    SoftButton { width: 126px; text: "前往主界面解锁"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.show-main(); } }
+                }
+            }
+
+            if !root.locked : VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 9px;
+                quick-search := LineEdit {
+                    text <=> root.query;
+                    placeholder-text: "按名称查找密码档";
+                    enabled: !root.busy;
+                    edited(value) => {
+                        root.selected-id = "";
+                        root.selected-name = "";
+                        root.selected-account = "";
+                        root.revealed-id = "";
+                        root.revealed-password = "";
+                        root.secondary-open = false;
+                        root.edit-open = false;
+                        root.hide-sensitive();
+                        root.search(value);
+                    }
+                }
+
+                if root.query != "" && root.result-count == 0 : Text {
+                    text: "没有匹配的密码档";
+                    color: root.secondary-text;
+                    font-size: 11px;
+                }
+
+                if root.result-count > 0 && root.selected-id == "" : ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 7px;
+                        for entry in root.results : Rectangle {
+                            height: 62px;
+                            border-radius: 13px;
+                            background: result-touch.has-hover ? root.accent.with-alpha(0.12) : root.panel-background;
+                            border-width: 1px;
+                            border-color: result-touch.has-hover ? root.accent.with-alpha(0.35) : root.hairline;
+                            HorizontalLayout {
+                                padding: 11px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 11px;
+                                    background: root.accent.with-alpha(0.18);
+                                    Text { text: entry.initial; color: root.accent.brighter(0.2); font-size: 14px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text { text: entry.name; color: root.primary-text; font-size: 12px; font-weight: 650; }
+                                    Text { text: entry.account == "" ? "未填写账号" : entry.account; color: root.secondary-text; font-size: 9px; }
+                                }
+                                Text { text: entry.protected-entry ? "二级保护" : "普通"; color: entry.protected-entry ? #f4c76f : #70d7a5; font-size: 9px; vertical-alignment: center; }
+                            }
+                            result-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.activity();
+                                    root.selected-id = entry.id;
+                                    root.selected-name = entry.name;
+                                    root.selected-account = entry.account;
+                                    root.selected-protected = entry.protected-entry;
+                                    root.status-text = "已选择密码档；密码仍保持加密。";
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.selected-id != "" : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 9px;
+                    Rectangle {
+                        height: 116px;
+                        border-radius: 15px;
+                        background: root.panel-background;
+                        border-width: 1px;
+                        border-color: root.hairline;
+                        VerticalLayout {
+                            padding: 13px;
+                            spacing: 5px;
+                            HorizontalLayout {
+                                Text { text: root.selected-name; color: root.primary-text; font-size: 14px; font-weight: 700; horizontal-stretch: 1; }
+                                Text { text: root.selected-protected ? "二级保护" : "普通项目"; color: root.selected-protected ? #f4c76f : #70d7a5; font-size: 10px; }
+                            }
+                            Text { text: root.selected-account == "" ? "未填写账号" : root.selected-account; color: root.secondary-text; font-size: 10px; }
+                            Text { text: root.revealed-id == root.selected-id ? root.revealed-password : "••••••••••"; color: root.revealed-id == root.selected-id ? root.primary-text : root.secondary-text; font-size: 13px; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 7px;
+                        SoftButton {
+                            width: 70px;
+                            text: root.revealed-id == root.selected-id ? "隐藏" : "查看";
+                            accent: root.accent;
+                            text-color: root.primary-text;
+                            effects-enabled: root.effects-enabled;
+                            enabled: !root.busy;
+                            clicked => {
+                                if root.revealed-id == root.selected-id {
+                                    root.revealed-id = "";
+                                    root.revealed-password = "";
+                                    root.hide-sensitive();
+                                } else { root.request-reveal(root.selected-id); }
+                            }
+                        }
+                        SoftButton { width: 70px; text: "复制"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: root.revealed-id == root.selected-id && !root.busy; clicked => { root.copy-revealed(root.selected-id); } }
+                        SoftButton { width: 82px; text: root.edit-open ? "取消修改" : "修改密码"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; enabled: !root.busy; clicked => { root.activity(); root.edit-open = !root.edit-open; root.edit-password = ""; root.edit-confirmation = ""; root.edit-secondary = ""; } }
+                        SoftButton { width: 62px; text: "返回"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; enabled: !root.busy; clicked => { root.activity(); root.revealed-id = ""; root.revealed-password = ""; root.hide-sensitive(); root.selected-id = ""; root.edit-open = false; } }
+                    }
+
+                    if root.secondary-open : Rectangle {
+                        height: 130px;
+                        border-radius: 13px;
+                        background: #f2b84b12;
+                        border-width: 1px;
+                        border-color: #f2b84b2b;
+                        VerticalLayout {
+                            padding: 11px;
+                            spacing: 6px;
+                            Text { text: "二级密码提示：" + (root.secondary-hint == "" ? "未设置提示" : root.secondary-hint); color: #f4c76f; font-size: 10px; wrap: word-wrap; }
+                            LineEdit { text <=> root.secondary-input; input-type: password; placeholder-text: "输入二级密码"; enabled: !root.busy; edited(value) => { root.activity(); } }
+                            HorizontalLayout {
+                                spacing: 7px;
+                                SoftButton { width: 76px; text: "验证"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: root.secondary-input != "" && !root.busy; clicked => { root.busy = true; root.submit-secondary(root.selected-id, root.secondary-input); root.secondary-input = ""; } }
+                                SoftButton { width: 70px; text: "取消"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.activity(); root.secondary-input = ""; root.secondary-open = false; } }
+                            }
+                        }
+                    }
+
+                    if root.edit-open : Rectangle {
+                        height: root.selected-protected ? 194px : 154px;
+                        border-radius: 13px;
+                        background: root.accent.with-alpha(0.08);
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.2);
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+                            LineEdit { text <=> root.edit-password; input-type: password; placeholder-text: "新密码"; enabled: !root.busy; edited(value) => { root.activity(); } }
+                            LineEdit { text <=> root.edit-confirmation; input-type: password; placeholder-text: "再次输入新密码"; enabled: !root.busy; edited(value) => { root.activity(); } }
+                            LineEdit { visible: root.selected-protected; text <=> root.edit-secondary; input-type: password; placeholder-text: "当前二级密码"; enabled: !root.busy; edited(value) => { root.activity(); } }
+                            SoftButton {
+                                width: 108px;
+                                text: root.busy ? "保存中…" : "加密保存";
+                                primary: true;
+                                accent: root.accent;
+                                effects-enabled: root.effects-enabled;
+                                enabled: !root.busy;
+                                clicked => {
+                                    if root.edit-password == "" { root.status-text = "新密码不能为空。"; }
+                                    else if root.edit-password != root.edit-confirmation { root.status-text = "两次输入的新密码不一致。"; }
+                                    else if root.selected-protected && root.edit-secondary == "" { root.status-text = "受保护项目必须输入二级密码。"; }
+                                    else {
+                                        root.busy = true;
+                                        root.save-password(root.selected-id, root.edit-password, root.edit-confirmation, root.selected-protected ? root.edit-secondary : "");
+                                        root.edit-password = "";
+                                        root.edit-confirmation = "";
+                                        root.edit-secondary = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Text { text: root.status-text; color: root.secondary-text; font-size: 9px; wrap: word-wrap; }
+        }
+    }
+}
+
+export component AppTray inherits SystemTrayIcon {
+    icon: @image-url("../assets/logo.svg");
+    tooltip: "CipherNest · 完全离线";
+    callback show-main();
+    callback show-ball();
+    callback show-panel();
+    callback hide-overlays();
+    callback lock-vault();
+    callback quit-app();
+    Menu {
+        MenuItem { title: "显示主界面"; activated => { root.show-main(); } }
+        MenuItem { title: "显示悬浮球"; activated => { root.show-ball(); } }
+        MenuItem { title: "打开快速面板"; activated => { root.show-panel(); } }
+        MenuItem { title: "屏幕共享：隐藏悬浮球与快速面板"; activated => { root.hide-overlays(); } }
+        MenuItem { title: "立即锁定"; activated => { root.lock-vault(); } }
+        MenuItem { title: "退出 CipherNest"; activated => { root.quit-app(); } }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "CipherNest";
+    icon: @image-url("../assets/logo.svg");
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 980px;
+    min-height: 660px;
+    background: root.page-background;
+
+    in-out property <bool> ui-ready: false;
+    in-out property <int> current-page: 0;
+    in-out property <bool> dark-mode: true;
+    in-out property <bool> effects-enabled: true;
+    in-out property <bool> floating-ball-enabled: true;
+    in-out property <bool> history-enabled: false;
+    in-out property <int> accent-red: 121;
+    in-out property <int> accent-green: 108;
+    in-out property <int> accent-blue: 242;
+    in-out property <int> auto-lock-seconds: 300;
+    in-out property <bool> support-open: false;
+    in-out property <bool> disclaimer-open: false;
+    in-out property <bool> password-rules-open: false;
+    in-out property <bool> new-entry-open: false;
+    in-out property <bool> profile-selector-open: true;
+    in-out property <bool> new-profile-open: false;
+    in-out property <[UiVaultProfile]> vault-profiles: [];
+    in-out property <string> selected-profile-id: "";
+    in-out property <string> selected-profile-name: "";
+    in-out property <bool> picture-unlock-available: false;
+    in-out property <bool> picture-unlock-mode: false;
+    in-out property <image> picture-unlock-image;
+    in-out property <int> picture-unlock-click-count: 0;
+    in-out property <bool> picture-settings-open: false;
+    in-out property <image> picture-setup-image;
+    in-out property <string> picture-setup-image-path: "";
+    in-out property <int> picture-setup-round: 1;
+    in-out property <int> picture-setup-click-count: 0;
+    in-out property <int> picture-setup-result: 0;
+    in-out property <color> accent: #796cf2;
+    in-out property <bool> backend-ready: false;
+    in-out property <bool> vault-exists: false;
+    in-out property <bool> recovery-available: false;
+    in-out property <bool> vault-unlocked: false;
+    in-out property <bool> operation-busy: false;
+    in-out property <string> status-message: "正在初始化本地安全运行时…";
+    in-out property <string> vault-path-label: "";
+    property <string> build-label: "DEV 2026.09.13-2";
+    in-out property <int> vault-revision: 0;
+    in-out property <int> entry-count: 0;
+    in-out property <int> visible-entry-count: 0;
+    in-out property <int> protected-entry-count: 0;
+    in-out property <[UiEntrySummary]> entry-summaries: [];
+    in-out property <[UiAuditEvent]> audit-events: [];
+    in-out property <int> visible-audit-event-count: 0;
+    in-out property <string> audit-query: "";
+    in-out property <string> search-query: "";
+    in-out property <string> revealed-entry-id: "";
+    in-out property <string> revealed-password: "";
+    in-out property <string> generated-password: "";
+    in-out property <bool> generated-password-visible: false;
+    in-out property <string> generator-length: "20";
+    in-out property <bool> generator-digits: true;
+    in-out property <bool> generator-symbols: true;
+    in-out property <bool> generator-first-letter: true;
+    in-out property <bool> secondary-open: false;
+    in-out property <string> secondary-entry-id: "";
+    in-out property <string> secondary-entry-name: "";
+    in-out property <string> secondary-hint: "";
+    in-out property <bool> edit-open: false;
+    in-out property <string> edit-entry-id: "";
+    in-out property <string> edit-entry-name: "";
+    in-out property <string> edit-entry-username: "";
+    in-out property <bool> edit-entry-protected: false;
+    in-out property <string> edit-secondary-hint: "";
+    in-out property <bool> history-open: false;
+    in-out property <bool> history-credentials-open: false;
+    in-out property <string> history-entry-id: "";
+    in-out property <string> history-entry-name: "";
+    in-out property <bool> history-entry-protected: false;
+    in-out property <string> history-secondary-hint: "";
+    in-out property <[UiHistorySummary]> history-summaries: [];
+    in-out property <int> history-count: 0;
+    in-out property <string> history-action-mode: "";
+    in-out property <string> selected-history-id: "";
+    in-out property <string> revealed-history-id: "";
+    in-out property <string> revealed-history-password: "";
+    in-out property <bool> delete-open: false;
+    in-out property <string> delete-entry-id: "";
+    in-out property <string> delete-entry-name: "";
+    in-out property <bool> delete-entry-protected: false;
+    in-out property <string> delete-secondary-hint: "";
+    in-out property <bool> recovery-credentials-open: false;
+    in-out property <bool> recovery-review-open: false;
+    in-out property <bool> master-password-change-open: false;
+    in-out property <int> recovery-current-revision: 0;
+    in-out property <int> recovery-selected-revision: 0;
+    in-out property <int> recovery-current-entry-count: 0;
+    in-out property <int> recovery-selected-entry-count: 0;
+    in-out property <string> recovery-current-modified: "";
+    in-out property <string> recovery-selected-modified: "";
+    in-out property <string> recovery-relation: "";
+
+    callback select-profile(string);
+    callback create-local-profile(string, string, string);
+    callback create-vault(string, string);
+    callback unlock-vault(string);
+    callback picture-unlock-point(float, float) -> int;
+    callback reset-picture-unlock();
+    callback unlock-vault-picture();
+    callback lock-vault();
+    callback create-entry(string, string, string, string, bool, string, string, string);
+    callback search-entries(string);
+    callback search-audit-events(string);
+    callback request-history(string);
+    callback history-action(string, string, string, string, string);
+    callback hide-history-reveal();
+    callback request-reveal(string);
+    callback submit-secondary-reveal(string, string);
+    callback copy-revealed(string);
+    callback hide-revealed();
+    callback generate-password(string, bool, bool, bool);
+    callback copy-generated-password();
+    callback hide-generated-password();
+    callback request-edit(string);
+    callback modify-entry(string, string, string, string, string, string);
+    callback request-delete(string);
+    callback delete-entry(string, string, string);
+    callback inspect-recovery(string, string);
+    callback confirm-recovery(string, string);
+    callback cancel-recovery();
+    callback save-settings(bool, int, int, int, int, bool, bool, bool);
+    callback change-master-password(string, string, string);
+    callback picture-setup-point(float, float) -> int;
+    callback reset-picture-setup();
+    callback finish-picture-setup-round() -> int;
+    callback configure-picture-unlock(string, string);
+
+    property <color> page-background: dark-mode ? #0b1020 : #eef2f8;
+    property <color> sidebar-background: dark-mode ? #101626 : #ffffff;
+    property <color> panel-background: dark-mode ? #171d2d : #ffffff;
+    property <color> panel-hover: dark-mode ? #1d2639 : #f6f8fc;
+    property <color> primary-text: dark-mode ? #f6f7fb : #182034;
+    property <color> secondary-text: dark-mode ? #99a3b7 : #667085;
+    property <color> hairline: dark-mode ? #ffffff10 : #15213a14;
+    property <float> picture-frame-aspect: 1.733333333;
+
+    HorizontalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            width: 238px;
+            background: root.sidebar-background;
+            border-width: 1px;
+            border-color: root.hairline;
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    height: 62px;
+                    spacing: 11px;
+                    alignment: center;
+                    Rectangle {
+                        width: 42px;
+                        height: 42px;
+                        border-radius: 14px;
+                        background: @linear-gradient(145deg, root.accent.brighter(0.12), root.accent.darker(0.32));
+                        drop-shadow-color: root.accent.with-alpha(0.35);
+                        drop-shadow-blur: root.effects-enabled ? 12px : 0px;
+                        Image {
+                            x: 8px;
+                            y: 8px;
+                            width: 26px;
+                            height: 26px;
+                            source: @image-url("../assets/logo.svg");
+                            image-fit: contain;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 1px;
+                        Text { text: "CipherNest"; color: root.primary-text; font-size: 15px; font-weight: 750; }
+                        Text { text: "LOCAL VAULT"; color: root.accent.brighter(0.2); font-size: 9px; letter-spacing: 1.4px; }
+                    }
+                }
+
+                Rectangle { height: 12px; background: transparent; }
+                NavItem { short-label: "P"; label: "密码库"; selected: root.vault-unlocked && root.current-page == 0; accent: root.accent; primary-text: root.primary-text; secondary-text: root.secondary-text; effects-enabled: root.effects-enabled; clicked => { if root.vault-unlocked { root.generated-password = ""; root.generated-password-visible = false; root.hide-generated-password(); root.current-page = 0; } } }
+                NavItem { short-label: "L"; label: "修改日志"; selected: root.vault-unlocked && root.current-page == 1; accent: root.accent; primary-text: root.primary-text; secondary-text: root.secondary-text; effects-enabled: root.effects-enabled; clicked => { if root.vault-unlocked { root.revealed-entry-id = ""; root.revealed-password = ""; root.hide-revealed(); root.generated-password = ""; root.generated-password-visible = false; root.hide-generated-password(); root.audit-query = ""; root.operation-busy = true; root.status-message = "正在验证并读取审计日志…"; root.current-page = 1; root.search-audit-events(""); } } }
+                NavItem { short-label: "G"; label: "密码生成器"; selected: root.vault-unlocked && root.current-page == 2; accent: root.accent; primary-text: root.primary-text; secondary-text: root.secondary-text; effects-enabled: root.effects-enabled; clicked => { if root.vault-unlocked { root.revealed-entry-id = ""; root.revealed-password = ""; root.hide-revealed(); root.current-page = 2; } } }
+                NavItem { short-label: "S"; label: "设置"; selected: root.vault-unlocked && root.current-page == 3; accent: root.accent; primary-text: root.primary-text; secondary-text: root.secondary-text; effects-enabled: root.effects-enabled; clicked => { if root.vault-unlocked { root.revealed-entry-id = ""; root.revealed-password = ""; root.hide-revealed(); root.generated-password = ""; root.generated-password-visible = false; root.hide-generated-password(); root.current-page = 3; } } }
+
+                Rectangle { vertical-stretch: 1; background: transparent; }
+
+                if root.vault-unlocked : SoftButton {
+                    text: "立即锁定";
+                    danger: true;
+                    accent: root.accent;
+                    effects-enabled: root.effects-enabled;
+                    clicked => {
+                        root.entry-summaries = [];
+                        root.search-query = "";
+                        root.new-entry-open = false;
+                        root.revealed-entry-id = "";
+                        root.revealed-password = "";
+                        root.generated-password = "";
+                        root.generated-password-visible = false;
+                        root.secondary-open = false;
+                        root.edit-open = false;
+                        root.delete-open = false;
+                        root.recovery-credentials-open = false;
+                        root.recovery-review-open = false;
+                        root.master-password-change-open = false;
+                        root.vault-unlocked = false;
+                        root.operation-busy = true;
+                        root.status-message = "正在安全锁定…";
+                        root.lock-vault();
+                    }
+                }
+
+                Rectangle {
+                    height: 66px;
+                    border-radius: 14px;
+                    background: root.accent.with-alpha(0.10);
+                    border-width: 1px;
+                    border-color: root.accent.with-alpha(0.20);
+                    VerticalLayout {
+                        padding: 11px;
+                        spacing: 3px;
+                        Text { text: "完全离线运行"; color: root.primary-text; font-size: 12px; font-weight: 650; }
+                        Text { text: root.vault-unlocked ? "已解锁 · 无上传 · 无遥测" : "已锁定 · 无上传 · 无遥测"; color: root.secondary-text; font-size: 10px; }
+                    }
+                }
+                SoftButton { text: "支持开发"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.support-open = true; } }
+                SoftButton { text: "安全边界与免责声明"; accent: root.accent; text-color: root.secondary-text; effects-enabled: root.effects-enabled; clicked => { root.disclaimer-open = true; } }
+            }
+        }
+
+        Rectangle {
+            background: root.page-background;
+            opacity: root.ui-ready ? 1 : 0;
+            animate opacity {
+                duration: root.effects-enabled ? 280ms : 0ms;
+                easing: ease-out;
+            }
+
+            Rectangle {
+                x: parent.width - 260px;
+                y: -130px;
+                width: 360px;
+                height: 360px;
+                border-radius: 180px;
+                background: root.accent.with-alpha(root.dark-mode ? 0.08 : 0.05);
+            }
+
+            if !root.vault-unlocked && root.profile-selector-open : VerticalLayout {
+                padding: 34px;
+                spacing: 18px;
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 650px;
+                        height: 520px;
+                        border-radius: 28px;
+                        background: root.panel-background;
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.28);
+                        drop-shadow-color: #00000058;
+                        drop-shadow-blur: root.effects-enabled ? 24px : 0px;
+                        VerticalLayout {
+                            padding: 28px;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Image { width: 48px; height: 48px; source: @image-url("../assets/logo.svg"); image-fit: contain; }
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text { text: "选择本地账户"; color: root.primary-text; font-size: 24px; font-weight: 760; }
+                                    Text { text: "账户名称在锁定前可见；每个账户拥有独立加密保险库"; color: root.secondary-text; font-size: 11px; }
+                                }
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
+                                SoftButton { width: 112px; text: "新建账户"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.new-profile-open = true; root.status-message = "请输入本地账户名称和文本恢复密码。"; } }
+                            }
+                            ScrollView {
+                                VerticalLayout {
+                                    spacing: 9px;
+                                    for profile in root.vault-profiles : Rectangle {
+                                        height: 72px;
+                                        border-radius: 16px;
+                                        background: profile-touch.has-hover ? root.accent.with-alpha(0.14) : root.page-background;
+                                        border-width: 1px;
+                                        border-color: profile-touch.has-hover ? root.accent.with-alpha(0.42) : root.hairline;
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 12px;
+                                            VerticalLayout {
+                                                width: 42px;
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 42px; height: 42px; border-radius: 14px;
+                                                    background: root.accent.with-alpha(0.18);
+                                                    Text { text: "◆"; color: root.accent.brighter(0.2); font-size: 15px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                spacing: 3px;
+                                                Text { text: profile.name; color: root.primary-text; font-size: 15px; font-weight: 680; overflow: elide; }
+                                                Text { text: profile.picture-available ? "支持图片手势 / 文本恢复密码" : "文本恢复密码"; color: root.secondary-text; font-size: 10px; }
+                                            }
+                                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                                            VerticalLayout {
+                                                width: 52px;
+                                                alignment: center;
+                                                Text { text: "进入  ›"; color: root.accent.brighter(0.18); font-size: 12px; horizontal-alignment: right; }
+                                            }
+                                        }
+                                        profile-touch := TouchArea { enabled: root.backend-ready && !root.operation-busy; clicked => { root.operation-busy = true; root.status-message = "正在读取本地账户状态…"; root.select-profile(profile.id); } }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                height: 52px; border-radius: 13px; background: root.accent.with-alpha(0.08); border-width: 1px; border-color: root.accent.with-alpha(0.16);
+                                Text { text: root.status-message; color: root.primary-text; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; }
+                            }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+            }
+
+            if !root.vault-unlocked && !root.profile-selector-open : VerticalLayout {
+                padding: 34px;
+                spacing: 18px;
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 560px;
+                        height: root.vault-exists && root.picture-unlock-mode ? 690px : root.vault-exists ? 520px : 520px;
+                        border-radius: 28px;
+                        background: root.panel-background;
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.28);
+                        drop-shadow-color: #00000058;
+                        drop-shadow-blur: root.effects-enabled ? 24px : 0px;
+                        animate height, drop-shadow-blur {
+                            duration: root.effects-enabled ? 220ms : 0ms;
+                            easing: ease-out;
+                        }
+
+                        ScrollView {
+                          VerticalLayout {
+                            padding: 20px;
+                            padding-right: 26px;
+                            spacing: 9px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 48px;
+                                    height: 48px;
+                                    border-radius: 16px;
+                                    background: @linear-gradient(145deg, root.accent.brighter(0.12), root.accent.darker(0.32));
+                                    drop-shadow-color: root.accent.with-alpha(0.38);
+                                    drop-shadow-blur: root.effects-enabled ? 15px : 0px;
+                                    Text { text: root.vault-exists ? "锁" : root.recovery-available ? "!" : "+"; color: white; font-size: 23px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                            Text {
+                                text: root.vault-exists ? "解锁本地保险库" : root.recovery-available ? "检测到恢复副本" : "创建你的本地保险库";
+                                color: root.primary-text;
+                                font-size: 24px;
+                                font-weight: 760;
+                                horizontal-alignment: center;
+                            }
+                            Text { text: root.selected-profile-name; color: root.accent.brighter(0.18); font-size: 13px; font-weight: 650; horizontal-alignment: center; }
+                            Text {
+                                text: root.vault-exists
+                                    ? "只有完整认证成功后，档案名称才会进入界面内存。"
+                                    : root.recovery-available
+                                        ? "当前主文件缺失。为避免破坏恢复现场，软件不会创建新保险库。"
+                                    : "主密码无法找回。请使用至少 12 个字符且容易由你记住的长密码。";
+                                color: root.secondary-text;
+                                font-size: 11px;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+
+                            if root.vault-exists : Rectangle {
+                                height: 46px;
+                                border-radius: 13px;
+                                background: #f2b84b12;
+                                border-width: 1px;
+                                border-color: #f2b84b38;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "主密码严格区分大小写、中英文输入与全角/半角字符。";
+                                        color: #f4c76f;
+                                        font-size: 10px;
+                                        font-weight: 750;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    SoftButton { width: 92px; text: "输入规则"; accent: #d49b32; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.password-rules-open = true; } }
+                                }
+                            }
+
+                            if !root.vault-exists && !root.recovery-available : VerticalLayout {
+                                spacing: 9px;
+                                Text { text: "主密码"; color: root.primary-text; font-size: 12px; font-weight: 600; }
+                                create-password := LineEdit { input-type: password; placeholder-text: "至少 12 个字符"; enabled: root.backend-ready && !root.operation-busy; }
+                                Text { text: "再次输入主密码"; color: root.primary-text; font-size: 12px; font-weight: 600; }
+                                create-confirmation := LineEdit { input-type: password; placeholder-text: "两次输入必须完全一致"; enabled: root.backend-ready && !root.operation-busy; }
+                                SoftButton {
+                                    text: root.operation-busy ? "正在创建并加密…" : "创建保险库";
+                                    primary: true;
+                                    accent: root.accent;
+                                    effects-enabled: root.effects-enabled;
+                                    clicked => {
+                                        if root.backend-ready && !root.operation-busy {
+                                            if create-password.text == "" || create-confirmation.text == "" {
+                                                root.status-message = "请输入并确认主密码。";
+                                            } else {
+                                                root.operation-busy = true;
+                                                root.status-message = "正在使用 Argon2id 创建加密保险库…";
+                                                root.create-vault(create-password.text, create-confirmation.text);
+                                                create-password.text = "";
+                                                create-confirmation.text = "";
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.vault-exists && root.picture-unlock-mode : VerticalLayout {
+                                spacing: 10px;
+                                picture-unlock-area := Rectangle {
+                                    height: self.width / root.picture-frame-aspect;
+                                    border-radius: 17px;
+                                    clip: true;
+                                    background: root.page-background;
+                                    border-width: 1px;
+                                    border-color: root.accent.with-alpha(0.35);
+                                    Image { width: parent.width; height: parent.height; source: root.picture-unlock-image; image-fit: cover; }
+                                    Rectangle { x: 12px; y: 12px; width: 86px; height: 30px; border-radius: 15px; background: #050711bb; Text { text: "已点 \{root.picture-unlock-click-count} 次"; color: white; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; } }
+                                    unlock-picture-touch := TouchArea {
+                                        enabled: root.backend-ready && !root.operation-busy;
+                                        clicked => {
+                                            root.picture-unlock-click-count = root.picture-unlock-point(
+                                                unlock-picture-touch.mouse-x / picture-unlock-area.width,
+                                                unlock-picture-touch.mouse-y / picture-unlock-area.height
+                                            );
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 9px;
+                                    SoftButton { width: 92px; text: "重新点击"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.reset-picture-unlock(); root.picture-unlock-click-count = 0; } }
+                                    SoftButton {
+                                        text: root.operation-busy ? "正在认证…" : "按此顺序解锁";
+                                        primary: true;
+                                        accent: root.accent;
+                                        effects-enabled: root.effects-enabled;
+                                        enabled: root.picture-unlock-click-count >= 6 && !root.operation-busy;
+                                        clicked => { root.operation-busy = true; root.status-message = "正在验证图片点击顺序…"; root.unlock-vault-picture(); root.picture-unlock-click-count = 0; }
+                                    }
+                                    SoftButton { width: 112px; text: "使用文本密码"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.reset-picture-unlock(); root.picture-unlock-click-count = 0; root.picture-unlock-mode = false; } }
+                                }
+                            }
+
+                            if root.vault-exists && !root.picture-unlock-mode : VerticalLayout {
+                                spacing: 10px;
+                                Text { text: "文本恢复密码"; color: root.primary-text; font-size: 12px; font-weight: 600; }
+                                unlock-password := LineEdit { input-type: password; placeholder-text: "输入文本恢复密码"; enabled: root.backend-ready && !root.operation-busy; accepted => {
+                                    if root.backend-ready && !root.operation-busy && unlock-password.text != "" {
+                                        root.operation-busy = true;
+                                        root.status-message = "正在认证保险库…";
+                                        root.unlock-vault(unlock-password.text);
+                                        unlock-password.text = "";
+                                    }
+                                } }
+                                SoftButton {
+                                    text: root.operation-busy ? "正在认证…" : "解锁";
+                                    primary: true;
+                                    accent: root.accent;
+                                    effects-enabled: root.effects-enabled;
+                                    clicked => {
+                                        if root.backend-ready && !root.operation-busy {
+                                            if unlock-password.text == "" {
+                                                root.status-message = "请输入主密码。";
+                                            } else {
+                                                root.operation-busy = true;
+                                                root.status-message = "正在认证保险库…";
+                                                root.unlock-vault(unlock-password.text);
+                                                unlock-password.text = "";
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.picture-unlock-available : SoftButton { text: "改用图片手势"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.picture-unlock-mode = true; root.reset-picture-unlock(); root.picture-unlock-click-count = 0; } }
+                            }
+
+                            SoftButton { text: "切换本地账户"; accent: root.accent; text-color: root.secondary-text; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { root.reset-picture-unlock(); root.picture-unlock-click-count = 0; root.profile-selector-open = true; root.status-message = "请选择一个本地账户。"; } }
+
+                            Rectangle {
+                                height: 48px;
+                                border-radius: 13px;
+                                background: root.accent.with-alpha(0.08);
+                                border-width: 1px;
+                                border-color: root.accent.with-alpha(0.16);
+                                VerticalLayout {
+                                    padding: 9px;
+                                    spacing: 2px;
+                                    Text { text: root.status-message; color: root.primary-text; font-size: 10px; horizontal-alignment: center; wrap: word-wrap; }
+                                    Text { text: root.build-label + " · " + root.vault-path-label; color: root.secondary-text; font-size: 9px; horizontal-alignment: center; overflow: elide; }
+                                }
+                            }
+                          }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+            }
+
+            if root.vault-unlocked && root.current-page == 0 : VerticalLayout {
+                padding: 28px;
+                spacing: 18px;
+                HorizontalLayout {
+                    height: 58px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text { text: "我的密码库"; color: root.primary-text; font-size: 25px; font-weight: 750; }
+                        Text { text: "认证 revision \{root.vault-revision} · 查看租约 10 秒 · 剪贴板条件清理"; color: root.secondary-text; font-size: 11px; }
+                    }
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
+                    Rectangle {
+                        width: 290px;
+                        height: 42px;
+                        border-radius: 13px;
+                        background: root.panel-background;
+                        border-width: 1px;
+                        border-color: root.hairline;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            Text { text: "查"; color: root.accent; font-size: 12px; vertical-alignment: center; }
+                            search-input := LineEdit {
+                                placeholder-text: "按名称查找密码档";
+                                text <=> root.search-query;
+                                enabled: !root.operation-busy;
+                                edited(value) => {
+                                    root.revealed-entry-id = "";
+                                    root.revealed-password = "";
+                                    root.hide-revealed();
+                                    root.search-entries(value);
+                                }
+                            }
+                        }
+                    }
+                    SoftButton { width: 112px; text: root.operation-busy ? "处理中…" : "新建密码档"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { root.revealed-entry-id = ""; root.revealed-password = ""; root.hide-revealed(); root.new-entry-open = true; } }
+                }
+
+                HorizontalLayout {
+                    spacing: 14px;
+                    StatCard { value: "\{root.entry-count}"; label: "全部项目"; note: "来自已认证本地负载"; accent: root.accent; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text; }
+                    StatCard { value: "\{root.protected-entry-count}"; label: "二级保护"; note: "查看前再次验证"; accent: #f2b84b; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text; }
+                    StatCard { value: "20s"; label: "剪贴板清理"; note: "内容未变化时清除"; accent: #55c59d; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text; }
+                }
+
+                HorizontalLayout {
+                    height: 28px;
+                    Text { text: "最近使用"; color: root.primary-text; font-size: 15px; font-weight: 650; }
+                    Text { text: "所有密码默认隐藏"; color: root.secondary-text; font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                }
+                if root.entry-count == 0 : Rectangle {
+                    height: 126px;
+                    border-radius: 18px;
+                    background: root.panel-background;
+                    border-width: 1px;
+                    border-color: root.hairline;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 7px;
+                        Text { text: "保险库还是空的"; color: root.primary-text; font-size: 15px; font-weight: 650; horizontal-alignment: center; }
+                        Text { text: "点击右上角“新建密码档”，创建第一条本地加密记录。"; color: root.secondary-text; font-size: 11px; horizontal-alignment: center; }
+                    }
+                }
+                if root.entry-count > 0 && root.visible-entry-count == 0 : Rectangle {
+                    height: 104px;
+                    border-radius: 18px;
+                    background: root.panel-background;
+                    border-width: 1px;
+                    border-color: root.hairline;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Text { text: "没有匹配的密码档"; color: root.primary-text; font-size: 14px; font-weight: 650; horizontal-alignment: center; }
+                        Text { text: "搜索仅在当前已解锁内存中进行，不会写入磁盘。"; color: root.secondary-text; font-size: 10px; horizontal-alignment: center; }
+                    }
+                }
+                for entry in root.entry-summaries : EntryCard {
+                    entry-id: entry.id;
+                    initial: entry.initial;
+                    name: entry.name;
+                    account: entry.account == "" ? "未填写账号" : entry.account;
+                    tag: "本地";
+                    protected-entry: entry.protected-entry;
+                    revealed: root.revealed-entry-id == entry.id;
+                    revealed-password: root.revealed-entry-id == entry.id ? root.revealed-password : "";
+                    busy: root.operation-busy;
+                    accent: entry.protected-entry ? #f2b84b : root.accent;
+                    panel: root.panel-background;
+                    panel-hover: root.panel-hover;
+                    primary-text: root.primary-text;
+                    secondary-text: root.secondary-text;
+                    effects-enabled: root.effects-enabled;
+                    reveal-requested(entry-id) => {
+                        if root.revealed-entry-id == entry-id {
+                            root.revealed-entry-id = "";
+                            root.revealed-password = "";
+                            root.hide-revealed();
+                        } else {
+                            root.operation-busy = true;
+                            root.status-message = entry.protected-entry ? "正在准备二级验证…" : "正在签发短时查看授权…";
+                            root.request-reveal(entry-id);
+                        }
+                    }
+                    copy-requested(entry-id) => {
+                        root.operation-busy = true;
+                        root.status-message = "正在由安全后端写入剪贴板…";
+                        root.copy-revealed(entry-id);
+                    }
+                    edit-requested(entry-id) => {
+                        root.revealed-entry-id = "";
+                        root.revealed-password = "";
+                        root.hide-revealed();
+                        root.operation-busy = true;
+                        root.status-message = "正在读取认证后的档案信息…";
+                        root.request-edit(entry-id);
+                    }
+                    delete-requested(entry-id) => {
+                        root.revealed-entry-id = "";
+                        root.revealed-password = "";
+                        root.hide-revealed();
+                        root.operation-busy = true;
+                        root.status-message = "正在读取认证后的删除条件…";
+                        root.request-delete(entry-id);
+                    }
+                }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+            }
+
+            if root.vault-unlocked && root.current-page == 1 : ScrollView {
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        height: 58px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            Text { text: "修改日志"; color: root.primary-text; font-size: 25px; font-weight: 750; }
+                            Text { text: "认证 HMAC 链 · 最新记录优先 · 仅显示字段名称"; color: root.secondary-text; font-size: 11px; }
+                        }
+                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                        Rectangle {
+                            width: 320px;
+                            height: 42px;
+                            border-radius: 13px;
+                            background: root.panel-background;
+                            border-width: 1px;
+                            border-color: root.hairline;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 8px;
+                                Text { text: "查"; color: root.accent; font-size: 12px; vertical-alignment: center; }
+                                audit-search-input := LineEdit {
+                                    placeholder-text: "按档案历史名称查找";
+                                    text <=> root.audit-query;
+                                    enabled: !root.operation-busy;
+                                    edited(value) => { root.search-audit-events(value); }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 58px;
+                        border-radius: 15px;
+                        background: root.accent.with-alpha(0.10);
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.18);
+                        HorizontalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            Text { text: "安全"; color: root.accent.brighter(0.18); font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                            Text { horizontal-stretch: 1; text: "日志从不保存旧密码、新密码或二级密码；“密码”只表示该字段发生过变化。"; color: root.secondary-text; font-size: 10px; wrap: word-wrap; vertical-alignment: center; }
+                            Text { text: "显示 \{root.visible-audit-event-count} 条"; color: root.primary-text; font-size: 11px; font-weight: 650; vertical-alignment: center; }
+                        }
+                    }
+
+                    if !root.operation-busy && root.visible-audit-event-count == 0 : Rectangle {
+                        height: 112px;
+                        border-radius: 18px;
+                        background: root.panel-background;
+                        border-width: 1px;
+                        border-color: root.hairline;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Text { text: root.audit-query == "" ? "尚无修改记录" : "没有匹配的修改记录"; color: root.primary-text; font-size: 14px; font-weight: 650; horizontal-alignment: center; }
+                            Text { text: root.audit-query == "" ? "创建、修改、删除或设置变更后会出现记录。" : "搜索只在当前已解锁内存中进行，不会写入磁盘。"; color: root.secondary-text; font-size: 10px; horizontal-alignment: center; }
+                        }
+                    }
+
+                    // ponytail: simple scroll list; switch to virtualized rows if large-vault profiling needs it.
+                    for event in root.audit-events : Rectangle {
+                        height: 108px;
+                        border-radius: 17px;
+                        background: root.panel-background;
+                        border-width: 1px;
+                        border-color: event.warning ? #d95c7044 : root.hairline;
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 14px;
+                            Rectangle {
+                                width: 42px;
+                                height: 42px;
+                                border-radius: 13px;
+                                background: event.warning ? #d95c7022 : root.accent.with-alpha(0.14);
+                                Text { text: event.warning ? "!" : "L"; color: event.warning ? #ff91a1 : root.accent.brighter(0.18); font-size: 15px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 5px;
+                                HorizontalLayout {
+                                    Text { text: event.event-type; color: event.warning ? #ff91a1 : root.primary-text; font-size: 14px; font-weight: 700; }
+                                    Text { horizontal-stretch: 1; text: event.timestamp; color: root.secondary-text; font-size: 10px; horizontal-alignment: right; }
+                                }
+                                Text { text: event.subject; color: root.primary-text; font-size: 12px; font-weight: 600; overflow: elide; }
+                                Text { text: event.details; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                            }
+                            Text { width: 54px; text: "#\{event.sequence}"; color: root.secondary-text; font-size: 10px; horizontal-alignment: right; vertical-alignment: center; }
+                        }
+                    }
+                    Rectangle { height: 12px; background: transparent; }
+                }
+            }
+
+            if root.vault-unlocked && root.current-page == 2 : ScrollView {
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 16px;
+                    Text { text: "本地密码生成器"; color: root.primary-text; font-size: 25px; font-weight: 750; }
+                    Text { text: "Windows CNG 加密随机 · 完全离线 · 生成结果 30 秒后自动隐藏"; color: root.secondary-text; font-size: 12px; }
+
+                    Rectangle {
+                        height: 92px;
+                        border-radius: 18px;
+                        background: root.panel-background;
+                        border-width: 1px;
+                        border-color: root.hairline;
+                        HorizontalLayout {
+                            padding: 18px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 5px;
+                                Text { text: "密码长度"; color: root.primary-text; font-size: 14px; font-weight: 650; }
+                                Text { text: "输入 8 至 128；常用长度可直接选择"; color: root.secondary-text; font-size: 10px; }
+                            }
+                            generator-length-input := LineEdit { width: 76px; text <=> root.generator-length; placeholder-text: "20"; enabled: !root.operation-busy; }
+                            SoftButton { width: 58px; text: "16"; primary: root.generator-length == "16"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.generator-length = "16"; } }
+                            SoftButton { width: 58px; text: "20"; primary: root.generator-length == "20"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.generator-length = "20"; } }
+                            SoftButton { width: 58px; text: "32"; primary: root.generator-length == "32"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.generator-length = "32"; } }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 148px;
+                        border-radius: 18px;
+                        background: root.panel-background;
+                        border-width: 1px;
+                        border-color: root.hairline;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                Text { horizontal-stretch: 1; text: "包含数字"; color: root.primary-text; font-size: 13px; vertical-alignment: center; }
+                                MotionSwitch { checked <=> root.generator-digits; effects-enabled: root.effects-enabled; accent: root.accent; }
+                            }
+                            Rectangle { height: 1px; background: root.hairline; }
+                            HorizontalLayout {
+                                Text { horizontal-stretch: 1; text: "包含特殊字符"; color: root.primary-text; font-size: 13px; vertical-alignment: center; }
+                                MotionSwitch { checked <=> root.generator-symbols; effects-enabled: root.effects-enabled; accent: root.accent; }
+                            }
+                            Rectangle { height: 1px; background: root.hairline; }
+                            HorizontalLayout {
+                                Text { horizontal-stretch: 1; text: "首位必须是英文字母"; color: root.primary-text; font-size: 13px; vertical-alignment: center; }
+                                MotionSwitch { checked <=> root.generator-first-letter; effects-enabled: root.effects-enabled; accent: root.accent; }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 202px;
+                        border-radius: 20px;
+                        background: @linear-gradient(135deg, root.accent.with-alpha(0.22), root.panel-background 70%);
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.24);
+                        VerticalLayout {
+                            padding: 22px;
+                            spacing: 13px;
+                            Text {
+                                text: root.generated-password-visible ? root.generated-password : "尚未生成";
+                                color: root.generated-password-visible ? root.primary-text : root.secondary-text;
+                                font-size: root.generated-password-visible ? 19px : 16px;
+                                font-family: "Consolas";
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                vertical-stretch: 1;
+                            }
+                            Text { text: root.generated-password-visible ? "结果仅临时存在于当前进程；不会写入保险库" : "英文字母始终包含；勾选的字符类别保证至少出现一次"; color: root.secondary-text; font-size: 10px; horizontal-alignment: center; }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                SoftButton {
+                                    width: 118px;
+                                    text: root.operation-busy ? "生成中…" : "生成密码";
+                                    primary: true;
+                                    accent: root.accent;
+                                    effects-enabled: root.effects-enabled;
+                                    enabled: !root.operation-busy;
+                                    clicked => {
+                                        root.operation-busy = true;
+                                        root.status-message = "正在调用 Windows 加密随机源…";
+                                        root.generate-password(root.generator-length, root.generator-digits, root.generator-symbols, root.generator-first-letter);
+                                    }
+                                }
+                                SoftButton {
+                                    width: 118px;
+                                    text: "复制并计时";
+                                    accent: root.accent;
+                                    text-color: root.primary-text;
+                                    effects-enabled: root.effects-enabled;
+                                    enabled: root.generated-password-visible && !root.operation-busy;
+                                    clicked => {
+                                        root.operation-busy = true;
+                                        root.status-message = "正在由安全后端写入剪贴板…";
+                                        root.copy-generated-password();
+                                    }
+                                }
+                                SoftButton {
+                                    width: 88px;
+                                    text: "立即隐藏";
+                                    accent: root.accent;
+                                    text-color: root.primary-text;
+                                    effects-enabled: root.effects-enabled;
+                                    enabled: root.generated-password-visible && !root.operation-busy;
+                                    clicked => {
+                                        root.generated-password = "";
+                                        root.generated-password-visible = false;
+                                        root.hide-generated-password();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { height: 12px; background: transparent; }
+                }
+            }
+
+            if root.vault-unlocked && root.current-page == 3 : ScrollView {
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 16px;
+                    Text { text: "设置"; color: root.primary-text; font-size: 25px; font-weight: 750; }
+                    Text { text: "外观"; color: root.accent.brighter(0.18); font-size: 12px; font-weight: 650; }
+
+                    SettingsRow { title: "界面主题"; description: "切换深色与浅色主题；正式版还将支持跟随系统"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SoftButton { width: 72px; text: "深色"; primary: root.dark-mode; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.dark-mode = true; } }
+                            SoftButton { width: 72px; text: "浅色"; primary: !root.dark-mode; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.dark-mode = false; } }
+                        }
+                    }
+                    SettingsRow { title: "主题强调色"; description: "选择按钮、焦点和安全状态的主色"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle { width: 28px; height: 28px; border-radius: 14px; background: #796cf2; border-width: root.accent == #796cf2 ? 3px : 0px; border-color: white; TouchArea { clicked => { root.accent = #796cf2; root.accent-red = 121; root.accent-green = 108; root.accent-blue = 242; } } }
+                            Rectangle { width: 28px; height: 28px; border-radius: 14px; background: #2f91dc; border-width: root.accent == #2f91dc ? 3px : 0px; border-color: white; TouchArea { clicked => { root.accent = #2f91dc; root.accent-red = 47; root.accent-green = 145; root.accent-blue = 220; } } }
+                            Rectangle { width: 28px; height: 28px; border-radius: 14px; background: #2eaf88; border-width: root.accent == #2eaf88 ? 3px : 0px; border-color: white; TouchArea { clicked => { root.accent = #2eaf88; root.accent-red = 46; root.accent-green = 175; root.accent-blue = 136; } } }
+                            Rectangle { width: 28px; height: 28px; border-radius: 14px; background: #d96987; border-width: root.accent == #d96987 ? 3px : 0px; border-color: white; TouchArea { clicked => { root.accent = #d96987; root.accent-red = 217; root.accent-green = 105; root.accent-blue = 135; } } }
+                        }
+                    }
+                    SettingsRow { title: "动画与视觉特效"; description: "关闭后立即停用转场、悬停光晕和装饰性动效"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        MotionSwitch { checked <=> root.effects-enabled; effects-enabled: root.effects-enabled; accent: root.accent; }
+                    }
+
+                    Text { text: "便捷与安全"; color: root.accent.brighter(0.18); font-size: 12px; font-weight: 650; }
+                    SettingsRow { title: "桌面悬浮球"; description: "偏好会加密保存；正式悬浮窗接入后生效，锁定时不展示档案名称"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        MotionSwitch { checked <=> root.floating-ball-enabled; effects-enabled: root.effects-enabled; accent: root.accent; }
+                    }
+                    SettingsRow { title: "自动锁定"; description: "从最后一次保险库操作开始计时，超时后清除会话、授权和已显示密码"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SoftButton { width: 62px; text: "1 分钟"; primary: root.auto-lock-seconds == 60; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.auto-lock-seconds = 60; } }
+                            SoftButton { width: 62px; text: "5 分钟"; primary: root.auto-lock-seconds == 300; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.auto-lock-seconds = 300; } }
+                            SoftButton { width: 68px; text: "15 分钟"; primary: root.auto-lock-seconds == 900; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.auto-lock-seconds = 900; } }
+                            SoftButton { width: 68px; text: "30 分钟"; primary: root.auto-lock-seconds == 1800; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.auto-lock-seconds = 1800; } }
+                        }
+                    }
+                    SettingsRow { title: "密码历史"; description: "开启后最多保留 10 个旧版本、最长 365 天；关闭不会删除已有历史"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        MotionSwitch { checked <=> root.history-enabled; effects-enabled: root.effects-enabled; accent: root.accent; }
+                    }
+                    SettingsRow { title: "保存设置"; description: "外观、安全偏好和密码历史策略将加密写入当前保险库"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        SoftButton { width: 96px; text: root.operation-busy ? "保存中…" : "保存"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { root.operation-busy = true; root.status-message = "正在加密保存设置…"; root.save-settings(root.dark-mode, root.accent-red, root.accent-green, root.accent-blue, root.auto-lock-seconds, root.floating-ball-enabled, root.effects-enabled, root.history-enabled); } }
+                    }
+                    SettingsRow { title: "修改主密码"; description: "重包保险库根密钥；完成后强制锁定并使用新密码重新进入"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        SoftButton { width: 96px; text: "修改"; danger: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.master-password-change-open = true; root.status-message = "请输入当前主密码与新主密码。"; } }
+                    }
+                    SettingsRow { title: "图片便捷解锁"; description: root.picture-unlock-available ? "已启用；图片手势较弱，文本恢复密码仍然保留" : "拖入本地图片并设置 6–16 次有序点击；不上传任何内容"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        SoftButton { width: 112px; text: root.picture-unlock-available ? "重新设置" : "设置"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.picture-settings-open = true; root.picture-setup-image-path = ""; root.picture-setup-round = 1; root.picture-setup-click-count = 0; root.reset-picture-setup(); root.status-message = "请把 PNG 或 JPEG 图片拖入窗口。"; } }
+                    }
+                    SettingsRow { title: "恢复保险库"; description: root.recovery-available ? "启动时已检测到 .recovery；认证后可检查并恢复为新的 revision" : "未检测到 .recovery；每次成功更新后会自动保留上一有效 revision"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        SoftButton { width: 96px; text: "检查"; danger: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.recovery-credentials-open = true; root.status-message = "请输入当前主密码与 recovery 对应的主密码。"; } }
+                    }
+                    SettingsRow { title: "安全边界与免责声明"; description: "了解离线运行能够与不能防御的风险"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        SoftButton { width: 96px; text: "查看"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.disclaimer-open = true; } }
+                    }
+                    SettingsRow { title: "支持开发"; description: "自愿扫码支持；不影响任何功能，也不会联网"; panel: root.panel-background; primary-text: root.primary-text; secondary-text: root.secondary-text;
+                        SoftButton { width: 96px; text: "打开"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.support-open = true; } }
+                    }
+                    Rectangle { height: 20px; background: transparent; }
+                }
+            }
+        }
+    }
+
+    if root.new-profile-open && !root.vault-unlocked : Rectangle {
+        background: #050711e6;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 520px;
+            height: 470px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.45);
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: root.effects-enabled ? 30px : 0px;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 11px;
+                Text { text: "新建本地账户"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                Text { text: "新账户使用独立目录和独立加密保险库，不会移动或修改现有账户。账户名称在锁定页可见。"; color: root.secondary-text; font-size: 11px; wrap: word-wrap; }
+                Text { text: "账户名称"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                new-profile-name := LineEdit { placeholder-text: "例如：个人、家庭、工作"; enabled: !root.operation-busy; }
+                Text { text: "文本恢复密码（至少 12 个字符）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                new-profile-password := LineEdit { input-type: password; enabled: !root.operation-busy; }
+                Text { text: "再次输入文本恢复密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                new-profile-confirmation := LineEdit { input-type: password; enabled: !root.operation-busy; }
+                Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    SoftButton { width: 96px; text: "取消"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { new-profile-name.text = ""; new-profile-password.text = ""; new-profile-confirmation.text = ""; root.new-profile-open = false; root.status-message = "请选择一个本地账户。"; } }
+                    SoftButton {
+                        width: 132px; text: root.operation-busy ? "正在创建…" : "创建并进入"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: !root.operation-busy;
+                        clicked => {
+                            if new-profile-name.text == "" || new-profile-password.text == "" {
+                                root.status-message = "账户名称和文本恢复密码不能为空。";
+                            } else if new-profile-password.text != new-profile-confirmation.text {
+                                root.status-message = "两次输入的文本恢复密码不一致。";
+                            } else {
+                                root.operation-busy = true;
+                                root.status-message = "正在创建独立加密保险库…";
+                                root.create-local-profile(new-profile-name.text, new-profile-password.text, new-profile-confirmation.text);
+                                new-profile-password.text = "";
+                                new-profile-confirmation.text = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.new-entry-open && root.vault-unlocked : Rectangle {
+        background: #050711d9;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 620px;
+            height: parent.height - 40px < 680px ? parent.height - 40px : 680px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.35);
+            drop-shadow-color: #00000088;
+            drop-shadow-blur: root.effects-enabled ? 28px : 0px;
+
+            ScrollView {
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 10px;
+                    Text { text: "新建密码档"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                    Text { text: "密码会在安全工作线程中使用独立数据密钥加密；列表永远只显示固定长度遮罩。"; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+
+                    Text { text: "名称（必填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    entry-name := LineEdit { placeholder-text: "例如：电子邮箱"; enabled: !root.operation-busy; }
+                    Text { text: "账号（选填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    entry-username := LineEdit { placeholder-text: "用户名或邮箱"; enabled: !root.operation-busy; }
+                    Text { text: "密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    entry-password := LineEdit { input-type: password; placeholder-text: "输入或粘贴项目密码"; enabled: !root.operation-busy; }
+                    Text { text: "再次输入密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    entry-confirmation := LineEdit { input-type: password; placeholder-text: "防止误存"; enabled: !root.operation-busy; }
+
+                    Rectangle {
+                        height: 58px;
+                        border-radius: 13px;
+                        background: root.accent.with-alpha(0.08);
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.16);
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+                            alignment: center;
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text { text: "启用二级密码保护"; color: root.primary-text; font-size: 12px; font-weight: 650; }
+                                Text { text: "查看、复制和修改前都必须再次验证"; color: root.secondary-text; font-size: 9px; }
+                            }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                            secondary-switch := MotionSwitch { accent: root.accent; effects-enabled: root.effects-enabled; }
+                        }
+                    }
+
+                    secondary-fields := VerticalLayout {
+                        visible: secondary-switch.checked;
+                        spacing: 8px;
+                        Text { text: "二级密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                        secondary-password := LineEdit { input-type: password; placeholder-text: "不能留空"; enabled: !root.operation-busy; }
+                        Text { text: "再次输入二级密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                        secondary-confirmation := LineEdit { input-type: password; placeholder-text: "两次输入必须一致"; enabled: !root.operation-busy; }
+                        Text { text: "二级密码提示（选填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                        secondary-hint := LineEdit { placeholder-text: "提示不能包含二级密码本身"; enabled: !root.operation-busy; }
+                    }
+
+                    Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: end;
+                        SoftButton {
+                            width: 96px;
+                            text: "取消";
+                            accent: root.accent;
+                            text-color: root.primary-text;
+                            effects-enabled: root.effects-enabled;
+                            clicked => {
+                                if !root.operation-busy {
+                                    entry-password.text = "";
+                                    entry-confirmation.text = "";
+                                    root.new-entry-open = false;
+                                }
+                            }
+                        }
+                        SoftButton {
+                            width: 120px;
+                            text: root.operation-busy ? "正在加密保存…" : "加密保存";
+                            primary: true;
+                            accent: root.accent;
+                            effects-enabled: root.effects-enabled;
+                            clicked => {
+                                if !root.operation-busy {
+                                    if entry-name.text == "" {
+                                        root.status-message = "名称不能为空。";
+                                    } else if entry-password.text == "" {
+                                        root.status-message = "项目密码不能为空。";
+                                    } else if entry-password.text != entry-confirmation.text {
+                                        root.status-message = "两次输入的项目密码不一致。";
+                                    } else if secondary-switch.checked && secondary-password.text == "" {
+                                        root.status-message = "启用二级保护时，二级密码不能为空。";
+                                    } else if secondary-switch.checked && secondary-password.text != secondary-confirmation.text {
+                                        root.status-message = "两次输入的二级密码不一致。";
+                                    } else {
+                                        root.operation-busy = true;
+                                        root.status-message = "正在生成独立数据密钥、审计事件和新 revision…";
+                                        root.create-entry(
+                                            entry-name.text,
+                                            entry-username.text,
+                                            entry-password.text,
+                                            entry-confirmation.text,
+                                            secondary-switch.checked,
+                                            secondary-switch.checked ? secondary-password.text : "",
+                                            secondary-switch.checked ? secondary-confirmation.text : "",
+                                            secondary-switch.checked ? secondary-hint.text : ""
+                                        );
+                                        entry-password.text = "";
+                                        entry-confirmation.text = "";
+                                        if secondary-switch.checked {
+                                            secondary-password.text = "";
+                                            secondary-confirmation.text = "";
+                                        }
+                                        root.new-entry-open = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.edit-open && root.vault-unlocked : Rectangle {
+        background: #050711d9;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 560px;
+            height: root.edit-entry-protected ? 585px : 500px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.35);
+            drop-shadow-color: #00000088;
+            drop-shadow-blur: root.effects-enabled ? 28px : 0px;
+
+            ScrollView {
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 10px;
+                    Text { text: "修改密码档"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                    Text { text: "留空新密码表示只修改名称或账号；保护模式、备注和标签保持不变。"; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+
+                    Text { text: "名称（必填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    edit-name := LineEdit { text <=> root.edit-entry-name; enabled: !root.operation-busy; }
+                    Text { text: "账号（选填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    edit-username := LineEdit { text <=> root.edit-entry-username; enabled: !root.operation-busy; }
+                    Text { text: "新密码（选填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    edit-password := LineEdit { input-type: password; placeholder-text: "不修改密码则留空"; enabled: !root.operation-busy; }
+                    Text { text: "再次输入新密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    edit-confirmation := LineEdit { input-type: password; placeholder-text: "与新密码同时留空或保持一致"; enabled: !root.operation-busy; }
+
+                    if root.edit-entry-protected : Rectangle {
+                        height: 62px;
+                        border-radius: 13px;
+                        background: #f2b84b12;
+                        border-width: 1px;
+                        border-color: #f2b84b2b;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 3px;
+                            Text { text: "二级密码提示"; color: #f4c76f; font-size: 10px; font-weight: 650; }
+                            Text { text: root.edit-secondary-hint == "" ? "未设置提示" : root.edit-secondary-hint; color: root.primary-text; font-size: 11px; wrap: word-wrap; }
+                        }
+                    }
+                    Text { visible: root.edit-entry-protected; text: "当前二级密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    edit-secondary-password := LineEdit { visible: root.edit-entry-protected; input-type: password; placeholder-text: "修改任何字段前都必须验证"; enabled: !root.operation-busy; }
+
+                    Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                    Rectangle { vertical-stretch: 1; background: transparent; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: end;
+                        SoftButton {
+                            width: 106px;
+                            text: "密码历史";
+                            accent: root.accent;
+                            text-color: root.primary-text;
+                            effects-enabled: root.effects-enabled;
+                            enabled: !root.operation-busy;
+                            clicked => {
+                                edit-password.text = "";
+                                edit-confirmation.text = "";
+                                if root.edit-entry-protected { edit-secondary-password.text = ""; }
+                                root.edit-open = false;
+                                root.operation-busy = true;
+                                root.status-message = "正在读取加密密码历史…";
+                                root.request-history(root.edit-entry-id);
+                            }
+                        }
+                        SoftButton {
+                            width: 96px;
+                            text: "取消";
+                            accent: root.accent;
+                            text-color: root.primary-text;
+                            effects-enabled: root.effects-enabled;
+                            enabled: !root.operation-busy;
+                            clicked => {
+                                edit-password.text = "";
+                                edit-confirmation.text = "";
+                                if root.edit-entry-protected { edit-secondary-password.text = ""; }
+                                root.edit-open = false;
+                                root.status-message = "已取消修改。";
+                            }
+                        }
+                        SoftButton {
+                            width: 116px;
+                            text: root.operation-busy ? "正在保存…" : "加密保存";
+                            primary: true;
+                            accent: root.accent;
+                            effects-enabled: root.effects-enabled;
+                            enabled: !root.operation-busy;
+                            clicked => {
+                                if edit-name.text == "" {
+                                    root.status-message = "名称不能为空。";
+                                } else if edit-password.text != edit-confirmation.text {
+                                    root.status-message = "两次输入的新密码不一致。";
+                                } else if root.edit-entry-protected && edit-secondary-password.text == "" {
+                                    root.status-message = "受保护项目必须输入当前二级密码。";
+                                } else {
+                                    root.operation-busy = true;
+                                    root.status-message = "正在生成新 revision、密码历史和审计事件…";
+                                    root.modify-entry(
+                                        root.edit-entry-id,
+                                        edit-name.text,
+                                        edit-username.text,
+                                        edit-password.text,
+                                        edit-confirmation.text,
+                                        root.edit-entry-protected ? edit-secondary-password.text : ""
+                                    );
+                                    edit-password.text = "";
+                                    edit-confirmation.text = "";
+                                    if root.edit-entry-protected { edit-secondary-password.text = ""; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.history-open && root.vault-unlocked : Rectangle {
+        background: #050711e6;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 760px;
+            height: parent.height - 48px < 650px ? parent.height - 48px : 650px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.35);
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: root.effects-enabled ? 30px : 0px;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text { text: "密码历史 · " + root.history-entry-name; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                        Text { text: root.history-count + " 个加密旧版本；列表不读取密码内容"; color: root.secondary-text; font-size: 10px; }
+                    }
+                    SoftButton {
+                        width: 96px;
+                        text: "清空全部";
+                        danger: true;
+                        accent: root.accent;
+                        effects-enabled: root.effects-enabled;
+                        enabled: root.history-count > 0 && !root.operation-busy;
+                        clicked => {
+                            root.revealed-history-id = "";
+                            root.revealed-history-password = "";
+                            root.hide-history-reveal();
+                            root.history-action-mode = "clear";
+                            root.selected-history-id = "";
+                            root.history-credentials-open = true;
+                        }
+                    }
+                    SoftButton {
+                        width: 76px;
+                        text: "关闭";
+                        accent: root.accent;
+                        text-color: root.primary-text;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            root.revealed-history-id = "";
+                            root.revealed-history-password = "";
+                            root.hide-history-reveal();
+                            root.history-open = false;
+                            root.history-credentials-open = false;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 70px;
+                    border-radius: 14px;
+                    background: root.accent.with-alpha(0.08);
+                    border-width: 1px;
+                    border-color: root.accent.with-alpha(0.18);
+                    VerticalLayout {
+                        padding: 11px;
+                        spacing: 4px;
+                        Text { text: "查看、恢复或清理均需重新验证当前主密码。"; color: root.primary-text; font-size: 11px; font-weight: 650; }
+                        Text { text: root.history-entry-protected ? "此项目还有二级保护：" + (root.history-secondary-hint == "" ? "未设置提示" : root.history-secondary-hint) : "标准项目：无需二级密码。"; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                    }
+                }
+
+                if root.history-count == 0 : Rectangle {
+                    vertical-stretch: 1;
+                    background: transparent;
+                    Text { text: root.history-enabled ? "尚无旧密码。修改当前密码后会在这里生成历史。" : "尚无旧密码；可在设置中开启密码历史。"; color: root.secondary-text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                }
+
+                if root.history-count > 0 : ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 8px;
+                        for history in root.history-summaries : Rectangle {
+                            height: 82px;
+                            border-radius: 14px;
+                            background: root.page-background;
+                            border-width: 1px;
+                            border-color: root.hairline;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    width: 170px;
+                                    spacing: 4px;
+                                    Text { text: history.timestamp; color: root.primary-text; font-size: 12px; font-weight: 650; }
+                                    Text { text: history.reason; color: root.secondary-text; font-size: 10px; }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: transparent;
+                                    Text {
+                                        text: root.revealed-history-id == history.id ? root.revealed-history-password : "••••••••••";
+                                        color: root.revealed-history-id == history.id ? root.primary-text : root.secondary-text;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                SoftButton {
+                                    width: 66px;
+                                    text: root.revealed-history-id == history.id ? "隐藏" : "查看";
+                                    accent: root.accent;
+                                    text-color: root.primary-text;
+                                    effects-enabled: root.effects-enabled;
+                                    enabled: !root.operation-busy;
+                                    clicked => {
+                                        if root.revealed-history-id == history.id {
+                                            root.revealed-history-id = "";
+                                            root.revealed-history-password = "";
+                                            root.hide-history-reveal();
+                                        } else {
+                                            root.history-action-mode = "reveal";
+                                            root.selected-history-id = history.id;
+                                            root.history-credentials-open = true;
+                                        }
+                                    }
+                                }
+                                SoftButton {
+                                    width: 66px;
+                                    text: "恢复";
+                                    primary: true;
+                                    accent: root.accent;
+                                    effects-enabled: root.effects-enabled;
+                                    enabled: !root.operation-busy;
+                                    clicked => {
+                                        root.history-action-mode = "restore";
+                                        root.selected-history-id = history.id;
+                                        root.history-credentials-open = true;
+                                    }
+                                }
+                                SoftButton {
+                                    width: 66px;
+                                    text: "删除";
+                                    danger: true;
+                                    accent: root.accent;
+                                    effects-enabled: root.effects-enabled;
+                                    enabled: !root.operation-busy;
+                                    clicked => {
+                                        root.history-action-mode = "delete";
+                                        root.selected-history-id = history.id;
+                                        root.history-credentials-open = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+            }
+        }
+    }
+
+    if root.history-credentials-open && root.history-open && root.vault-unlocked : Rectangle {
+        background: #03040ad9;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 510px;
+            height: root.history-entry-protected ? 430px : 345px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 22px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.history-action-mode == "reveal" ? root.accent.with-alpha(0.4) : #ef5b6a73;
+            drop-shadow-color: #000000aa;
+            drop-shadow-blur: root.effects-enabled ? 28px : 0px;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 10px;
+                Text {
+                    text: root.history-action-mode == "reveal" ? "验证后查看历史密码" : root.history-action-mode == "restore" ? "确认恢复历史密码" : root.history-action-mode == "delete" ? "确认删除这个旧版本" : "确认清空全部密码历史";
+                    color: root.history-action-mode == "reveal" ? root.primary-text : #ff7a87;
+                    font-size: 20px;
+                    font-weight: 750;
+                }
+                Text {
+                    text: root.history-action-mode == "restore" ? "当前密码会被替换；若历史策略开启，当前密码会先成为新的历史版本。" : root.history-action-mode == "delete" ? "所选历史密文将从新 revision 中移除，操作会写入审计日志。" : root.history-action-mode == "clear" ? "所有历史密文将从新 revision 中移除，操作会写入审计日志。" : "密码仅临时显示 10 秒，不写入日志。";
+                    color: root.secondary-text;
+                    font-size: 10px;
+                    wrap: word-wrap;
+                }
+                Text { text: "当前主密码"; color: root.primary-text; font-size: 11px; font-weight: 650; }
+                history-master-password := LineEdit { input-type: password; placeholder-text: "每次历史操作都必须重新验证"; enabled: !root.operation-busy; }
+                if root.history-entry-protected : Rectangle {
+                    height: 52px;
+                    border-radius: 12px;
+                    background: #f2b84b12;
+                    Text { x: 12px; width: parent.width - 24px; text: "二级密码提示：" + (root.history-secondary-hint == "" ? "未设置提示" : root.history-secondary-hint); color: #f4c76f; font-size: 10px; wrap: word-wrap; vertical-alignment: center; }
+                }
+                Text { visible: root.history-entry-protected; text: "二级密码"; color: root.primary-text; font-size: 11px; font-weight: 650; }
+                history-secondary-password := LineEdit { visible: root.history-entry-protected; input-type: password; placeholder-text: "受保护项目必须验证"; enabled: !root.operation-busy; }
+                Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    SoftButton {
+                        width: 86px;
+                        text: "取消";
+                        accent: root.accent;
+                        text-color: root.primary-text;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            history-master-password.text = "";
+                            history-secondary-password.text = "";
+                            root.history-credentials-open = false;
+                        }
+                    }
+                    SoftButton {
+                        width: 112px;
+                        text: root.operation-busy ? "处理中…" : (root.history-action-mode == "reveal" ? "验证并查看" : "确认执行");
+                        primary: root.history-action-mode == "reveal";
+                        danger: root.history-action-mode != "reveal";
+                        accent: root.accent;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            if history-master-password.text == "" {
+                                root.status-message = "必须输入当前主密码。";
+                            } else if root.history-entry-protected && history-secondary-password.text == "" {
+                                root.status-message = "受保护项目必须输入二级密码。";
+                            } else {
+                                root.operation-busy = true;
+                                root.status-message = "正在认证并执行密码历史操作…";
+                                root.history-action(
+                                    root.history-action-mode,
+                                    root.history-entry-id,
+                                    root.selected-history-id,
+                                    history-master-password.text,
+                                    root.history-entry-protected ? history-secondary-password.text : ""
+                                );
+                                history-master-password.text = "";
+                                history-secondary-password.text = "";
+                                root.history-credentials-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.delete-open && root.vault-unlocked : Rectangle {
+        background: #050711e6;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 540px;
+            height: root.delete-entry-protected ? 550px : 455px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: #ef5b6a73;
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: root.effects-enabled ? 30px : 0px;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 11px;
+                Text { text: "永久删除密码档？"; color: #ff7a87; font-size: 22px; font-weight: 750; }
+                Text { text: "“" + root.delete-entry-name + "”"; color: root.primary-text; font-size: 15px; font-weight: 650; wrap: word-wrap; }
+                Rectangle {
+                    height: 105px;
+                    border-radius: 14px;
+                    background: #ef5b6a12;
+                    border-width: 1px;
+                    border-color: #ef5b6a30;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 5px;
+                        Text { text: "当前保险库将删除此项目的数据密钥、当前密码和密码历史，并仅追加不含密码的审计记录。"; color: root.primary-text; font-size: 11px; wrap: word-wrap; }
+                        Text { text: "注意：.recovery、手工备份或系统快照仍可能含有删除前版本；恢复旧版本会让项目重新出现。"; color: #ff9aa4; font-size: 11px; font-weight: 600; wrap: word-wrap; }
+                    }
+                }
+
+                Text { text: "输入完整名称以确认"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                delete-confirmation := LineEdit { placeholder-text: root.delete-entry-name; enabled: !root.operation-busy; }
+
+                if root.delete-entry-protected : Rectangle {
+                    height: 62px;
+                    border-radius: 13px;
+                    background: #f2b84b12;
+                    border-width: 1px;
+                    border-color: #f2b84b2b;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 3px;
+                        Text { text: "二级密码提示"; color: #f4c76f; font-size: 10px; font-weight: 650; }
+                        Text { text: root.delete-secondary-hint == "" ? "未设置提示" : root.delete-secondary-hint; color: root.primary-text; font-size: 11px; wrap: word-wrap; }
+                    }
+                }
+                Text { visible: root.delete-entry-protected; text: "当前二级密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                delete-secondary-password := LineEdit { visible: root.delete-entry-protected; input-type: password; placeholder-text: "受保护项目删除前必须验证"; enabled: !root.operation-busy; }
+
+                Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    SoftButton {
+                        width: 96px;
+                        text: "取消";
+                        accent: root.accent;
+                        text-color: root.primary-text;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            delete-confirmation.text = "";
+                            if root.delete-entry-protected { delete-secondary-password.text = ""; }
+                            root.delete-open = false;
+                            root.status-message = "已取消删除。";
+                        }
+                    }
+                    SoftButton {
+                        width: 126px;
+                        text: root.operation-busy ? "正在删除…" : "确认永久删除";
+                        danger: true;
+                        accent: root.accent;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            if delete-confirmation.text != root.delete-entry-name {
+                                root.status-message = "请输入完整且完全一致的密码档名称。";
+                            } else if root.delete-entry-protected && delete-secondary-password.text == "" {
+                                root.status-message = "受保护项目必须输入当前二级密码。";
+                            } else {
+                                root.operation-busy = true;
+                                root.status-message = "正在执行密码学删除并原子保存新 revision…";
+                                root.delete-entry(
+                                    root.delete-entry-id,
+                                    delete-confirmation.text,
+                                    root.delete-entry-protected ? delete-secondary-password.text : ""
+                                );
+                                if root.delete-entry-protected { delete-secondary-password.text = ""; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.picture-settings-open && root.vault-unlocked : Rectangle {
+        background: #050711e6;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 620px;
+            height: parent.height - 40px < 690px ? parent.height - 40px : 690px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.50);
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: root.effects-enabled ? 30px : 0px;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 10px;
+                Text { text: root.picture-unlock-available ? "重新设置图片便捷解锁" : "设置图片便捷解锁"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                Text { text: "图片和账户名称在锁定前可见。手势可能被旁观或录屏，因此文本恢复密码始终保留。"; color: #f4c76f; font-size: 11px; wrap: word-wrap; }
+
+                picture-setup-area := Rectangle {
+                    height: self.width / root.picture-frame-aspect;
+                    border-radius: 18px;
+                    clip: true;
+                    background: root.page-background;
+                    border-width: 2px;
+                    border-color: root.picture-setup-image-path == "" ? root.accent.with-alpha(0.42) : root.accent.with-alpha(0.70);
+                    if root.picture-setup-image-path == "" : VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Text { text: "将 PNG 或 JPEG 图片拖到此窗口"; color: root.primary-text; font-size: 16px; font-weight: 650; horizontal-alignment: center; }
+                        Text { text: "最大 32 MiB · 文件只复制到当前账户的本地目录"; color: root.secondary-text; font-size: 10px; horizontal-alignment: center; }
+                    }
+                    if root.picture-setup-image-path != "" : Image { width: parent.width; height: parent.height; source: root.picture-setup-image; image-fit: cover; }
+                    if root.picture-setup-image-path != "" : Rectangle { x: 12px; y: 12px; width: 142px; height: 30px; border-radius: 15px; background: #050711c8; Text { text: root.picture-setup-round == 3 ? "两遍顺序一致" : "第 \{root.picture-setup-round} 遍 · \{root.picture-setup-click-count} 次"; color: white; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; } }
+                    setup-picture-touch := TouchArea {
+                        enabled: root.picture-setup-image-path != "" && root.picture-setup-round < 3 && !root.operation-busy;
+                        clicked => {
+                            root.picture-setup-click-count = root.picture-setup-point(
+                                setup-picture-touch.mouse-x / picture-setup-area.width,
+                                setup-picture-touch.mouse-y / picture-setup-area.height
+                            );
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 9px;
+                    SoftButton { width: 98px; text: "全部重来"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; clicked => { root.reset-picture-setup(); root.picture-setup-round = 1; root.picture-setup-click-count = 0; root.status-message = "请完成第一遍 6–16 次有序点击。"; } }
+                    SoftButton {
+                        text: root.picture-setup-round == 1 ? "完成第一遍" : root.picture-setup-round == 2 ? "完成第二遍" : "顺序已确认";
+                        primary: root.picture-setup-round < 3;
+                        accent: root.accent;
+                        effects-enabled: root.effects-enabled;
+                        enabled: root.picture-setup-image-path != "" && root.picture-setup-round < 3 && root.picture-setup-click-count >= 6;
+                        clicked => {
+                            root.picture-setup-result = root.finish-picture-setup-round();
+                            if root.picture-setup-result == 1 {
+                                root.picture-setup-round = 2;
+                                root.picture-setup-click-count = 0;
+                                root.status-message = "请按完全相同的顺序再点击一遍。";
+                            } else if root.picture-setup-result == 2 {
+                                root.picture-setup-round = 3;
+                                root.picture-setup-click-count = 0;
+                                root.status-message = "两遍顺序一致；输入当前文本恢复密码后保存。";
+                            } else if root.picture-setup-result == 0 {
+                                root.reset-picture-setup();
+                                root.picture-setup-round = 1;
+                                root.picture-setup-click-count = 0;
+                                root.status-message = "两遍点击不一致，请从第一遍重新开始。";
+                            } else {
+                                root.status-message = "每遍需要点击 6–16 个位置。";
+                            }
+                        }
+                    }
+                }
+                Text { text: "当前文本恢复密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                picture-current-password := LineEdit { input-type: password; placeholder-text: "用于确认你有权修改当前账户"; enabled: root.picture-setup-round == 3 && !root.operation-busy; }
+                Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    SoftButton { width: 96px; text: "取消"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { picture-current-password.text = ""; root.reset-picture-setup(); root.picture-setup-image-path = ""; root.picture-setup-round = 1; root.picture-setup-click-count = 0; root.picture-settings-open = false; root.status-message = "图片解锁设置未改变。"; } }
+                    SoftButton {
+                        width: 126px; text: root.operation-busy ? "正在保存…" : "加密并保存"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: root.picture-setup-round == 3 && picture-current-password.text != "" && !root.operation-busy;
+                        clicked => { root.operation-busy = true; root.status-message = "正在生成图片手势包装并原子保存…"; root.configure-picture-unlock(root.picture-setup-image-path, picture-current-password.text); picture-current-password.text = ""; }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.master-password-change-open && root.vault-unlocked : Rectangle {
+        background: #050711e6;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 520px;
+            height: 475px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: #ef5b6a66;
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: root.effects-enabled ? 30px : 0px;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 11px;
+                Text { text: "修改主密码"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                Text { text: "不会更换随机根密钥，也不会解密重写每个密码档；只重包根密钥并记录无密码内容的审计事件。"; color: root.secondary-text; font-size: 11px; wrap: word-wrap; }
+                Rectangle {
+                    height: 68px;
+                    border-radius: 13px;
+                    background: #f2b84b12;
+                    border-width: 1px;
+                    border-color: #f2b84b2b;
+                    Text { text: "成功后软件会立即锁定。旧 revision 保存在 .recovery 中，因此 recovery 仍需旧主密码。"; color: #f4c76f; font-size: 11px; wrap: word-wrap; vertical-alignment: center; horizontal-alignment: center; }
+                }
+                Text { text: "当前主密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                master-current-password := LineEdit { input-type: password; enabled: !root.operation-busy; }
+                Text { text: "新主密码（至少 12 个字符）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                master-new-password := LineEdit { input-type: password; enabled: !root.operation-busy; }
+                Text { text: "再次输入新主密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                master-new-confirmation := LineEdit { input-type: password; enabled: !root.operation-busy; }
+                Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    SoftButton {
+                        width: 96px;
+                        text: "取消";
+                        accent: root.accent;
+                        text-color: root.primary-text;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            master-current-password.text = "";
+                            master-new-password.text = "";
+                            master-new-confirmation.text = "";
+                            root.master-password-change-open = false;
+                            root.status-message = "已取消主密码修改。";
+                        }
+                    }
+                    SoftButton {
+                        width: 126px;
+                        text: root.operation-busy ? "正在修改…" : "确认修改";
+                        danger: true;
+                        accent: root.accent;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            if master-current-password.text == "" || master-new-password.text == "" {
+                                root.status-message = "当前主密码和新主密码都必须输入。";
+                            } else if master-new-password.text != master-new-confirmation.text {
+                                root.status-message = "两次输入的新主密码不一致。";
+                            } else {
+                                root.operation-busy = true;
+                                root.status-message = "正在认证并重包保险库根密钥…";
+                                root.change-master-password(master-current-password.text, master-new-password.text, master-new-confirmation.text);
+                                master-current-password.text = "";
+                                master-new-password.text = "";
+                                master-new-confirmation.text = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.recovery-credentials-open && root.vault-unlocked : Rectangle {
+        background: #050711e6;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 520px;
+            height: 445px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: #f2b84b66;
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: root.effects-enabled ? 30px : 0px;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 11px;
+                Text { text: "检查 recovery"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                Text { text: "只读取并认证当前保险库与同目录 .recovery；此步骤不会修改文件。"; color: root.secondary-text; font-size: 11px; wrap: word-wrap; }
+                Rectangle {
+                    height: 68px;
+                    border-radius: 13px;
+                    background: #f2b84b12;
+                    border-width: 1px;
+                    border-color: #f2b84b2b;
+                    Text { text: "如果你修改过主密码，recovery 可能仍使用修改前的旧主密码。两份密码可以相同，也可以不同。"; color: #f4c76f; font-size: 11px; wrap: word-wrap; vertical-alignment: center; horizontal-alignment: center; }
+                }
+                Text { text: "当前保险库主密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                recovery-current-password := LineEdit { input-type: password; placeholder-text: "用于认证当前 vault.mmpv"; enabled: !root.operation-busy; }
+                Text { text: "recovery 主密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                recovery-old-password := LineEdit { input-type: password; placeholder-text: "用于认证 vault.mmpv.recovery"; enabled: !root.operation-busy; }
+                Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    SoftButton {
+                        width: 96px;
+                        text: "取消";
+                        accent: root.accent;
+                        text-color: root.primary-text;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            recovery-current-password.text = "";
+                            recovery-old-password.text = "";
+                            root.recovery-credentials-open = false;
+                            root.cancel-recovery();
+                            root.status-message = "已取消 recovery 检查。";
+                        }
+                    }
+                    SoftButton {
+                        width: 116px;
+                        text: root.operation-busy ? "正在认证…" : "认证并检查";
+                        primary: true;
+                        accent: root.accent;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            if recovery-current-password.text == "" || recovery-old-password.text == "" {
+                                root.status-message = "两份主密码都必须输入。";
+                            } else {
+                                root.operation-busy = true;
+                                root.status-message = "正在完整认证当前文件与 recovery…";
+                                root.inspect-recovery(recovery-current-password.text, recovery-old-password.text);
+                                recovery-current-password.text = "";
+                                recovery-old-password.text = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.recovery-review-open && root.vault-unlocked : Rectangle {
+        background: #050711ed;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 620px;
+            height: parent.height - 40px < 650px ? parent.height - 40px : 650px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: #f2b84b7a;
+            drop-shadow-color: #000000aa;
+            drop-shadow-blur: root.effects-enabled ? 32px : 0px;
+
+            ScrollView {
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 11px;
+                    Text { text: "核对恢复版本"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: #38b48718;
+                        border-width: 1px;
+                        border-color: #38b48738;
+                        Text { text: "完整性、保险库身份与根密钥均已认证一致"; color: #65d7aa; font-size: 11px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        height: 112px;
+                        spacing: 12px;
+                        Rectangle {
+                            border-radius: 14px;
+                            background: root.accent.with-alpha(0.09);
+                            border-width: 1px;
+                            border-color: root.accent.with-alpha(0.22);
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 5px;
+                                Text { text: "当前保险库"; color: root.secondary-text; font-size: 10px; }
+                                Text { text: "revision \{root.recovery-current-revision}"; color: root.primary-text; font-size: 17px; font-weight: 700; }
+                                Text { text: "\{root.recovery-current-entry-count} 个密码档"; color: root.primary-text; font-size: 11px; }
+                                Text { text: root.recovery-current-modified; color: root.secondary-text; font-size: 10px; }
+                            }
+                        }
+                        Rectangle {
+                            border-radius: 14px;
+                            background: #f2b84b12;
+                            border-width: 1px;
+                            border-color: #f2b84b30;
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 5px;
+                                Text { text: "准备恢复的 recovery"; color: #f4c76f; font-size: 10px; }
+                                Text { text: "revision \{root.recovery-selected-revision}"; color: root.primary-text; font-size: 17px; font-weight: 700; }
+                                Text { text: "\{root.recovery-selected-entry-count} 个密码档"; color: root.primary-text; font-size: 11px; }
+                                Text { text: root.recovery-selected-modified; color: root.secondary-text; font-size: 10px; }
+                            }
+                        }
+                    }
+                    Text { text: root.recovery-relation; color: #f4c76f; font-size: 11px; font-weight: 650; }
+                    Rectangle {
+                        height: 76px;
+                        border-radius: 13px;
+                        background: #ef5b6a12;
+                        border-width: 1px;
+                        border-color: #ef5b6a30;
+                        Text { text: "恢复可能重新带回已删除密码档和旧设置。系统不会覆盖成旧 revision，而会把 recovery 内容提交为新的 revision；恢复前的当前版本将成为新的 .recovery。"; color: #ff9aa4; font-size: 11px; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Text { text: "输入“恢复”以确认"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    recovery-confirmation := LineEdit { placeholder-text: "恢复"; enabled: !root.operation-busy; }
+                    Text { text: "再次输入当前保险库主密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    recovery-confirm-current-password := LineEdit { input-type: password; enabled: !root.operation-busy; }
+                    Text { text: "再次输入 recovery 主密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                    recovery-confirm-old-password := LineEdit { input-type: password; enabled: !root.operation-busy; }
+                    Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                    Rectangle { vertical-stretch: 1; background: transparent; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: end;
+                        SoftButton {
+                            width: 96px;
+                            text: "取消";
+                            accent: root.accent;
+                            text-color: root.primary-text;
+                            effects-enabled: root.effects-enabled;
+                            enabled: !root.operation-busy;
+                            clicked => {
+                                recovery-confirmation.text = "";
+                                recovery-confirm-current-password.text = "";
+                                recovery-confirm-old-password.text = "";
+                                root.recovery-review-open = false;
+                                root.cancel-recovery();
+                                root.status-message = "已取消恢复，文件没有改变。";
+                            }
+                        }
+                        SoftButton {
+                            width: 126px;
+                            text: root.operation-busy ? "正在恢复…" : "提交恢复版本";
+                            danger: true;
+                            accent: root.accent;
+                            effects-enabled: root.effects-enabled;
+                            enabled: !root.operation-busy;
+                            clicked => {
+                                if recovery-confirmation.text != "恢复" {
+                                    root.status-message = "请输入完整的“恢复”二字。";
+                                } else if recovery-confirm-current-password.text == "" || recovery-confirm-old-password.text == "" {
+                                    root.status-message = "两份主密码都必须再次输入。";
+                                } else {
+                                    root.operation-busy = true;
+                                    root.status-message = "正在生成新 revision 并执行原子恢复…";
+                                    root.confirm-recovery(recovery-confirm-current-password.text, recovery-confirm-old-password.text);
+                                    recovery-confirmation.text = "";
+                                    recovery-confirm-current-password.text = "";
+                                    recovery-confirm-old-password.text = "";
+                                    root.recovery-review-open = false;
+                                    root.recovery-credentials-open = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.secondary-open && root.vault-unlocked : Rectangle {
+        background: #050711d9;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 470px;
+            height: 350px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: #f2b84b66;
+            drop-shadow-color: #00000088;
+            drop-shadow-blur: root.effects-enabled ? 28px : 0px;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Rectangle {
+                    height: 48px;
+                    background: transparent;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: 14px;
+                            background: #f2b84b22;
+                            Text { text: "Ⅱ"; color: #f4c76f; font-size: 18px; font-weight: 750; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "二级密码验证"; color: root.primary-text; font-size: 20px; font-weight: 750; }
+                            Text { text: root.secondary-entry-name; color: root.secondary-text; font-size: 11px; }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 64px;
+                    border-radius: 13px;
+                    background: #f2b84b12;
+                    border-width: 1px;
+                    border-color: #f2b84b2b;
+                    VerticalLayout {
+                        padding: 11px;
+                        spacing: 3px;
+                        Text { text: "密码提示"; color: #f4c76f; font-size: 10px; font-weight: 650; }
+                        Text { text: root.secondary-hint == "" ? "未设置提示" : root.secondary-hint; color: root.primary-text; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
+                Text { text: "二级密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
+                reveal-secondary-password := LineEdit {
+                    input-type: password;
+                    placeholder-text: "验证成功后显示 10 秒";
+                    enabled: !root.operation-busy;
+                }
+                Text { text: root.status-message; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    SoftButton {
+                        width: 96px;
+                        text: "取消";
+                        accent: root.accent;
+                        text-color: root.primary-text;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            reveal-secondary-password.text = "";
+                            root.secondary-open = false;
+                            root.secondary-entry-id = "";
+                            root.secondary-entry-name = "";
+                            root.secondary-hint = "";
+                            root.status-message = "已取消二级验证。";
+                        }
+                    }
+                    SoftButton {
+                        width: 116px;
+                        text: root.operation-busy ? "正在验证…" : "验证并查看";
+                        primary: true;
+                        accent: #d49b32;
+                        effects-enabled: root.effects-enabled;
+                        enabled: !root.operation-busy;
+                        clicked => {
+                            if reveal-secondary-password.text == "" {
+                                root.status-message = "二级密码不能为空。";
+                            } else {
+                                root.operation-busy = true;
+                                root.status-message = "正在本机进行密码学验证…";
+                                root.submit-secondary-reveal(root.secondary-entry-id, reveal-secondary-password.text);
+                                reveal-secondary-password.text = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.password-rules-open : Rectangle {
+        background: #050711d9;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 600px;
+            height: 535px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: #f2b84b66;
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: root.effects-enabled ? 30px : 0px;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text { text: "主密码输入规则"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                Rectangle {
+                    height: 64px;
+                    border-radius: 13px;
+                    background: #ef5b6a14;
+                    border-width: 1px;
+                    border-color: #ef5b6a40;
+                    Text { text: "主密码必须逐字符完全一致。CipherNest 不会转换大小写、修正输入法或自动删除空格。"; color: #ff9aa4; font-size: 12px; font-weight: 750; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center; }
+                }
+                Text { text: "• 大小写：A 与 a 是不同字符；输入前请检查 Caps Lock 和 Shift 状态。"; color: root.primary-text; font-size: 12px; font-weight: 700; wrap: word-wrap; }
+                Text { text: "• 输入法：中文/英文、全角/半角状态会产生不同字符，尤其是标点符号。"; color: root.primary-text; font-size: 12px; font-weight: 700; wrap: word-wrap; }
+                Text { text: "• 键盘布局：切换键盘语言或布局后，同一按键可能输出不同符号。"; color: root.secondary-text; font-size: 12px; wrap: word-wrap; }
+                Text { text: "• 空格与粘贴：开头、结尾或中间的空格都属于密码；粘贴时请防止夹带多余空格。"; color: root.secondary-text; font-size: 12px; wrap: word-wrap; }
+                Text { text: "• 图片手势只是本机便捷解锁方式；文本恢复密码始终有效，并应妥善记忆或离线保管。"; color: #f4c76f; font-size: 12px; font-weight: 700; wrap: word-wrap; }
+                Text { text: "建议在输入前确认任务栏的输入法和键盘状态。连续失败时请停止反复尝试，先核对上述项目。"; color: root.secondary-text; font-size: 11px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    alignment: end;
+                    SoftButton { width: 112px; text: "我知道了"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.password-rules-open = false; } }
+                }
+            }
+        }
+    }
+
+    if root.support-open : Rectangle {
+        background: #050711c9;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 520px;
+            height: parent.height - 40px < 700px ? parent.height - 40px : 700px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.35);
+            drop-shadow-color: #00000088;
+            drop-shadow-blur: root.effects-enabled ? 28px : 0px;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                Text { text: "支持开发"; color: root.primary-text; font-size: 22px; font-weight: 750; horizontal-alignment: center; }
+                Text { text: "如果 CipherNest 对你有帮助，可以自愿扫码支持。\n打赏不会解锁功能，也不会产生账户或联网行为。"; color: root.secondary-text; font-size: 11px; horizontal-alignment: center; wrap: word-wrap; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 18px;
+                    background: white;
+                    clip: true;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: @image-url("../assets/wechat-support.jpg");
+                        image-fit: contain;
+                    }
+                }
+                SoftButton { text: "关闭"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.support-open = false; } }
+            }
+        }
+    }
+
+    if root.disclaimer-open : Rectangle {
+        background: #050711c9;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 600px;
+            height: 520px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.35);
+            drop-shadow-color: #00000088;
+            drop-shadow-blur: root.effects-enabled ? 28px : 0px;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 13px;
+                Text { text: "安全边界与免责声明"; color: root.primary-text; font-size: 22px; font-weight: 750; }
+                Rectangle {
+                    height: 50px;
+                    border-radius: 13px;
+                    background: #38b48718;
+                    border-width: 1px;
+                    border-color: #38b48738;
+                    Text { text: "CipherNest 完全离线运行，不上传密码、保险库、日志或使用数据。"; color: root.primary-text; font-size: 12px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                }
+                Text { text: "离线不等于绝对安全。本软件不能防御已经控制本机的恶意软件、管理员级攻击、键盘记录、屏幕拍摄、用户主动泄露、弱主密码、遗失主密码或未妥善保管的备份。"; color: root.secondary-text; font-size: 12px; wrap: word-wrap; }
+                Text { text: "请为操作系统和安全软件及时安装更新，使用强主密码，妥善保存恢复资料，并仅在可信设备上查看或复制密码。剪贴板清理和内存清理属于尽力保护，不能保证第三方程序从未读取内容。"; color: root.secondary-text; font-size: 12px; wrap: word-wrap; }
+                Text { text: "在适用法律允许的最大范围内，本软件按“现状”提供，不承诺无错误、不中断或适合特定用途。开发者不对因使用或无法使用本软件造成的间接、附带或后果性损失承担责任；法律不得排除或限制的责任不受本声明影响。"; color: root.secondary-text; font-size: 12px; wrap: word-wrap; }
+                Text { text: "继续使用真实数据版本前，请确认你已经阅读并理解上述安全边界。正式发布前应由适用发行地区的专业法律人士审阅本声明。"; color: #f2c36f; font-size: 11px; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    alignment: end;
+                    SoftButton { width: 112px; text: "我知道了"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; clicked => { root.disclaimer-open = false; } }
+                }
+            }
+        }
+    }
+}

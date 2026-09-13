@@ -1,0 +1,15 @@
+[package]
+name = "mmp-app"
+description = "UI-independent application state and authorization rules for CipherNest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mmp-crypto = { path = "../mmp-crypto" }
+mmp-domain = { path = "../mmp-domain" }
+mmp-vault = { path = "../mmp-vault" }
+
+[lints]
+workspace = true

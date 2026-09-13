@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="cipher" x1="20" y1="18" x2="108" y2="112" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#72D8FF"/>
+      <stop offset="0.52" stop-color="#7A6CF2"/>
+      <stop offset="1" stop-color="#D969A8"/>
+    </linearGradient>
+  </defs>
+  <path d="M99 37A43 43 0 1 0 102 87" fill="none" stroke="url(#cipher)" stroke-width="13" stroke-linecap="round"/>
+  <path d="M29 83Q64 111 99 83M38 95Q64 114 90 95" fill="none" stroke="url(#cipher)" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="64" cy="57" r="13" fill="#F8FAFF"/>
+  <circle cx="64" cy="55" r="5" fill="#172033"/>
+  <path d="M64 60v14" stroke="#172033" stroke-width="7" stroke-linecap="round"/>
+</svg>

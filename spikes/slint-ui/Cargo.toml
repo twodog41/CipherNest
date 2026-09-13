@@ -1,0 +1,19 @@
+[package]
+name = "mmp-slint-ui-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+slint = { version = "=1.17.1", default-features = false, features = [
+    "accessibility",
+    "backend-winit",
+    "compat-1-2",
+    "renderer-femtovg",
+    "raw-window-handle-06",
+    "std",
+    "system-tray",
+] }
+raw-window-handle = "=0.6.2"
+i-slint-backend-winit = { version = "=1.17.1", default-features = false }
+windows-sys = { version = "=0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }

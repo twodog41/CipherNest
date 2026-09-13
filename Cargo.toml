@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/mmp-app",
+    "crates/mmp-crypto",
+    "crates/mmp-domain",
+    "crates/mmp-platform-windows",
+    "crates/mmp-test-vectors",
+    "crates/mmp-vault",
+    "desktop/mmp-desktop",
+    "desktop/mmp-ui",
+]
+exclude = ["spikes/slint-ui"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[patch.crates-io]
+i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
