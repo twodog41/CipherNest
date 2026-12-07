@@ -51,9 +51,9 @@ pub use mmp_vault::{
 };
 use mmp_vault::{
     EntryMetadataV1, EntrySecretFormatError, EntrySecretV1, MAX_PICTURE_UNLOCK_IMAGE_LENGTH,
-    NewEntryProtectionV1, OpenedStructuredVaultV1, PayloadFormatError, PictureUnlockCreationError,
-    PictureUnlockOpenError, SettingsFormatError, StructuredVaultError, VaultMutationErrorV1,
-    VaultPayloadV1, create_picture_unlock_v1, create_structured_vault_v1,
+    MAX_TEXT_PASSWORD_LENGTH, NewEntryProtectionV1, OpenedStructuredVaultV1, PayloadFormatError,
+    PictureUnlockCreationError, PictureUnlockOpenError, SettingsFormatError, StructuredVaultError,
+    VaultMutationErrorV1, VaultPayloadV1, create_picture_unlock_v1, create_structured_vault_v1,
     inspect_picture_unlock_v1, open_picture_unlock_v1, open_structured_vault_v1,
     prepare_master_password_change_v1, prepare_restore_vault_from_recovery_v1,
 };
@@ -72,6 +72,8 @@ pub const MAX_GENERATED_PASSWORD_LENGTH: usize = 128;
 pub const MIN_ENTRY_VALIDITY_DAYS: u32 = 1;
 /// Largest user-selectable password validity period (ten years).
 pub const MAX_ENTRY_VALIDITY_DAYS: u32 = 3_650;
+/// Largest UTF-8 credential file accepted for one encrypted entry.
+pub const MAX_CREDENTIAL_FILE_LENGTH: usize = MAX_TEXT_PASSWORD_LENGTH;
 /// Minimum number of image regions required by the optional picture-unlock gesture.
 pub const MIN_PICTURE_GESTURE_POINTS: usize = 6;
 /// Maximum number of image regions accepted by the optional picture-unlock gesture.
@@ -291,6 +293,7 @@ pub struct DesktopNewEntry {
     password: SecretBytes,
     secondary: Option<DesktopSecondaryProtection>,
     validity_days: Option<u32>,
+    credential_file_name: Option<String>,
 }
 
 enum DesktopExpiryUpdate {
@@ -307,6 +310,7 @@ pub struct DesktopEntryUpdate {
     replacement_password: Option<SecretBytes>,
     secondary_password: Option<SecretBytes>,
     expiry_update: DesktopExpiryUpdate,
+    credential_file_name_update: Option<Option<String>>,
 }
 
 /// User settings selected by the authenticated desktop UI.
@@ -379,6 +383,7 @@ impl DesktopEntryUpdate {
         replacement_password: Option<SecretBytes>,
         secondary_password: Option<SecretBytes>,
     ) -> Self {
+        let credential_file_name_update = replacement_password.as_ref().map(|_| None);
         Self {
             entry_id,
             name,
@@ -386,6 +391,7 @@ impl DesktopEntryUpdate {
             replacement_password,
             secondary_password,
             expiry_update: DesktopExpiryUpdate::Keep,
+            credential_file_name_update,
         }
     }
 
@@ -396,6 +402,13 @@ impl DesktopEntryUpdate {
             DesktopExpiryUpdate::Permanent,
             DesktopExpiryUpdate::ValidForDays,
         );
+        self
+    }
+
+    /// Marks the replacement password as content imported from this local file name.
+    #[must_use]
+    pub fn with_credential_file_name(mut self, file_name: String) -> Self {
+        self.credential_file_name_update = Some(Some(file_name));
         self
     }
 }
@@ -409,6 +422,13 @@ impl core::fmt::Debug for DesktopEntryUpdate {
             .field(
                 "replacement_password",
                 &self.replacement_password.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "credential_file_name_update",
+                &self
+                    .credential_file_name_update
+                    .as_ref()
+                    .map(|_| "[REDACTED]"),
             )
             .field(
                 "secondary_password",
@@ -433,6 +453,7 @@ impl DesktopNewEntry {
             password,
             secondary,
             validity_days: None,
+            credential_file_name: None,
         }
     }
 
@@ -440,6 +461,13 @@ impl DesktopNewEntry {
     #[must_use]
     pub fn with_validity_days(mut self, validity_days: Option<u32>) -> Self {
         self.validity_days = validity_days;
+        self
+    }
+
+    /// Marks the encrypted password bytes as imported UTF-8 credential-file content.
+    #[must_use]
+    pub fn with_credential_file_name(mut self, file_name: String) -> Self {
+        self.credential_file_name = Some(file_name);
         self
     }
 }
@@ -450,6 +478,10 @@ impl core::fmt::Debug for DesktopNewEntry {
             .debug_struct("DesktopNewEntry")
             .field("metadata", &"[REDACTED]")
             .field("password", &"[REDACTED]")
+            .field(
+                "credential_file_name",
+                &self.credential_file_name.as_ref().map(|_| "[REDACTED]"),
+            )
             .field("secondary", &self.secondary.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
@@ -1948,6 +1980,9 @@ impl DesktopSecurityRuntime {
         metadata
             .set_expires_at_unix_millis(expires_at_unix_millis)
             .map_err(DesktopEntryCreationError::Metadata)?;
+        metadata
+            .set_credential_file_name(input.credential_file_name)
+            .map_err(DesktopEntryCreationError::Metadata)?;
         let secret =
             EntrySecretV1::new(input.password, None).map_err(DesktopEntryCreationError::Secret)?;
         let protection = match input.secondary {
@@ -2054,6 +2089,7 @@ impl DesktopSecurityRuntime {
                 input.name,
                 input.username,
                 expiry_update,
+                input.credential_file_name_update,
                 replacement_secret,
                 input.secondary_password,
                 audit_event_id,

@@ -8,7 +8,9 @@ use mmp_crypto::{
 use mmp_domain::{AuditEventId, CryptographicRandomSource, EntryId, HistoryId, VaultId};
 
 use crate::codec::replace_vault_payload_with_authenticated_root_v1;
-use crate::payload::{ENTRY_EXPIRY_TAG_PREFIX, EncryptedEntryPartsV1};
+use crate::payload::{
+    ENTRY_CREDENTIAL_FILE_TAG_PREFIX, ENTRY_EXPIRY_TAG_PREFIX, EncryptedEntryPartsV1,
+};
 use crate::{
     AuditChangedFieldsV1, AuditEventTypeV1, AuditEventV1, AuditLogError, EncryptedEntryV1,
     EntryCryptographicError, EntryProtectionDescriptorV1, EntrySecretV1, HistoryReasonV1,
@@ -131,6 +133,35 @@ impl EntryMetadataV1 {
                 return Err(PayloadFormatError::TooManyTags);
             }
             self.tags.push(format!("{ENTRY_EXPIRY_TAG_PREFIX}{value}"));
+            self.tags
+                .sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        }
+        Ok(())
+    }
+
+    /// Marks the encrypted password payload as an imported UTF-8 credential file.
+    pub fn set_credential_file_name(
+        &mut self,
+        file_name: Option<String>,
+    ) -> Result<(), PayloadFormatError> {
+        if let Some(file_name) = file_name.as_deref() {
+            let maximum_length = MAX_TAG_LENGTH - ENTRY_CREDENTIAL_FILE_TAG_PREFIX.len();
+            validate_text(file_name, maximum_length, true)?;
+            if file_name.chars().any(char::is_control)
+                || file_name.contains('/')
+                || file_name.contains('\\')
+            {
+                return Err(PayloadFormatError::InvalidCredentialFileName);
+            }
+        }
+        self.tags
+            .retain(|tag| !tag.starts_with(ENTRY_CREDENTIAL_FILE_TAG_PREFIX));
+        if let Some(file_name) = file_name {
+            if self.tags.len() >= MAX_TAG_COUNT {
+                return Err(PayloadFormatError::TooManyTags);
+            }
+            self.tags
+                .push(format!("{ENTRY_CREDENTIAL_FILE_TAG_PREFIX}{file_name}"));
             self.tags
                 .sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
         }
@@ -1634,16 +1665,17 @@ mod tests {
     };
 
     use super::{
-        EntryMetadataV1, EntryModificationCredentialV1, EntryProtectionChangeV1,
-        HistoryPruneSelectionV1, NewEntryProtectionV1, PasswordReplacementV1, VaultMutationErrorV1,
-        prepare_change_entry_protection_v1, prepare_change_settings_v1, prepare_create_entry_v1,
-        prepare_delete_entry_v1, prepare_modify_entry_v1, prepare_prune_entry_history_v1,
-        prepare_restore_entry_history_v1, prepare_restore_vault_from_recovery_v1,
+        ENTRY_CREDENTIAL_FILE_TAG_PREFIX, EntryMetadataV1, EntryModificationCredentialV1,
+        EntryProtectionChangeV1, HistoryPruneSelectionV1, NewEntryProtectionV1,
+        PasswordReplacementV1, VaultMutationErrorV1, prepare_change_entry_protection_v1,
+        prepare_change_settings_v1, prepare_create_entry_v1, prepare_delete_entry_v1,
+        prepare_modify_entry_v1, prepare_prune_entry_history_v1, prepare_restore_entry_history_v1,
+        prepare_restore_vault_from_recovery_v1,
     };
     use crate::{
         AuditChangedFieldsV1, AuditEventTypeV1, EncryptedEntryV1, EntryCryptographicError,
         EntryProtectionDescriptorV1, EntrySecretV1, HistoryReasonV1, OpenedStructuredVaultV1,
-        PasswordHistoryPolicyV1, ThemeModeV1, VaultPayloadV1, VaultSettingsV1,
+        PasswordHistoryPolicyV1, PayloadFormatError, ThemeModeV1, VaultPayloadV1, VaultSettingsV1,
         create_structured_vault_v1, open_current_entry_secret_v1, open_history_entry_secret_v1,
         open_protected_entry_dek_v1, open_standard_entry_dek_v1, open_structured_vault_v1,
     };
@@ -1677,6 +1709,51 @@ mod tests {
             vec!["test".to_owned(), "offline".to_owned()],
         )
         .unwrap_or_else(|error| panic!("test metadata rejected: {error:?}"))
+    }
+
+    #[test]
+    fn credential_file_marker_is_replaced_cleared_and_validated() {
+        let mut metadata = metadata("file entry");
+        metadata
+            .set_credential_file_name(Some("github-recovery-codes.txt".to_owned()))
+            .unwrap_or_else(|error| panic!("credential file marker rejected: {error:?}"));
+        assert!(
+            metadata
+                .tags
+                .iter()
+                .any(|tag| tag.ends_with("github-recovery-codes.txt"))
+        );
+
+        metadata
+            .set_credential_file_name(Some("replacement.txt".to_owned()))
+            .unwrap_or_else(|error| panic!("replacement marker rejected: {error:?}"));
+        assert_eq!(
+            metadata
+                .tags
+                .iter()
+                .filter(|tag| tag.starts_with(ENTRY_CREDENTIAL_FILE_TAG_PREFIX))
+                .count(),
+            1
+        );
+        assert_eq!(
+            metadata.set_credential_file_name(Some("../unsafe.txt".to_owned())),
+            Err(PayloadFormatError::InvalidCredentialFileName)
+        );
+        assert!(
+            metadata
+                .tags
+                .iter()
+                .any(|tag| tag.ends_with("replacement.txt"))
+        );
+        metadata
+            .set_credential_file_name(None)
+            .unwrap_or_else(|error| panic!("credential marker clear failed: {error:?}"));
+        assert!(
+            metadata
+                .tags
+                .iter()
+                .all(|tag| !tag.starts_with(ENTRY_CREDENTIAL_FILE_TAG_PREFIX))
+        );
     }
 
     fn initial_vault(password: &SecretBytes, settings: VaultSettingsV1, seed: u8) -> Vec<u8> {

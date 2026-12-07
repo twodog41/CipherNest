@@ -39,8 +39,9 @@ pub struct UnlockedVaultSummary {
 
 /// Minimal authenticated entry metadata that an unlocked UI may render.
 ///
-/// Passwords, secondary-password hints, URLs, notes, tags, ciphertext, and key material are
-/// deliberately absent. The remaining name and username can still be sensitive, so this value is
+/// Passwords, secondary-password hints, URLs, notes, arbitrary tags, ciphertext, and key material
+/// are deliberately absent. A credential-file name is exposed only when its reserved encrypted
+/// metadata marker is present. The remaining metadata can still be sensitive, so this value is
 /// only produced while the application service owns an authenticated unlocked context.
 #[derive(Clone, Eq, PartialEq)]
 pub struct AuthenticatedEntrySummary {
@@ -49,6 +50,7 @@ pub struct AuthenticatedEntrySummary {
     username: String,
     secondary_password_protected: bool,
     expires_at_unix_millis: Option<u64>,
+    credential_file_name: Option<String>,
 }
 
 impl AuthenticatedEntrySummary {
@@ -80,6 +82,12 @@ impl AuthenticatedEntrySummary {
     #[must_use]
     pub const fn expires_at_unix_millis(&self) -> Option<u64> {
         self.expires_at_unix_millis
+    }
+
+    /// Original filename when this entry stores an imported UTF-8 credential file.
+    #[must_use]
+    pub fn credential_file_name(&self) -> Option<&str> {
+        self.credential_file_name.as_deref()
     }
 }
 
@@ -693,6 +701,7 @@ where
                     EntryProtectionDescriptorV1::SecondaryPassword(_)
                 ),
                 expires_at_unix_millis: entry.expires_at_unix_millis(),
+                credential_file_name: entry.credential_file_name().map(str::to_owned),
             })
             .collect())
     }
@@ -885,6 +894,7 @@ where
         name: String,
         username: String,
         expiry_update: Option<Option<u64>>,
+        credential_file_name_update: Option<Option<String>>,
         replacement_secret: Option<EntrySecretV1>,
         secondary_password: Option<SecretBytes>,
         audit_event_id: AuditEventId,
@@ -914,6 +924,15 @@ where
         if let Some(expires_at_unix_millis) = expiry_update {
             metadata
                 .set_expires_at_unix_millis(expires_at_unix_millis)
+                .map_err(|error| {
+                    EntryModificationPreparationError::Mutation(VaultMutationErrorV1::Payload(
+                        error,
+                    ))
+                })?;
+        }
+        if let Some(credential_file_name) = credential_file_name_update {
+            metadata
+                .set_credential_file_name(credential_file_name)
                 .map_err(|error| {
                     EntryModificationPreparationError::Mutation(VaultMutationErrorV1::Payload(
                         error,
@@ -2136,6 +2155,7 @@ mod tests {
                 "renamed synthetic entry".to_owned(),
                 "renamed-user".to_owned(),
                 None,
+                None,
                 Some(secret("replacement synthetic password")),
                 None,
                 AuditEventId::from_u128(3),
@@ -2205,6 +2225,7 @@ mod tests {
                 1_700_000_000_004,
                 "standard synthetic entry".to_owned(),
                 "synthetic-user".to_owned(),
+                None,
                 None,
                 Some(secret("replacement synthetic password")),
                 None,

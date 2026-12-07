@@ -3,3 +3,6 @@
 *.pdb
 *.ilk
 
+# Local credential-file samples must never be committed.
+github-recovery-codes.txt
+

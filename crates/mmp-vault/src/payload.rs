@@ -38,6 +38,8 @@ pub const MAX_TAG_LENGTH: usize = 1_024;
 pub const MAX_ENTRY_SECRET_CIPHERTEXT_LENGTH: usize = 1_024 * 1_024;
 
 pub(crate) const ENTRY_EXPIRY_TAG_PREFIX: &str = "ciphernest.internal.expires-at-unix-ms=";
+pub(crate) const ENTRY_CREDENTIAL_FILE_TAG_PREFIX: &str =
+    "ciphernest.internal.credential-file-name=";
 
 const STANDARD_PROTECTION: u8 = 0;
 const SECONDARY_PASSWORD_PROTECTION: u8 = 1;
@@ -74,6 +76,8 @@ pub enum PayloadFormatError {
     InvalidUtf8,
     /// A mandatory name or tag is empty.
     EmptyRequiredText,
+    /// An imported credential filename is not a single safe display name.
+    InvalidCredentialFileName,
     /// A text field exceeds its field-specific byte ceiling.
     TextTooLong,
     /// A tag list exceeds its count ceiling.
@@ -343,6 +347,21 @@ impl EncryptedEntryV1 {
             }
         }
         expiry
+    }
+
+    /// Optional original name when the encrypted password payload came from a UTF-8 text file.
+    #[must_use]
+    pub fn credential_file_name(&self) -> Option<&str> {
+        let mut file_name = None;
+        for tag in &self.tags {
+            let Some(value) = tag.strip_prefix(ENTRY_CREDENTIAL_FILE_TAG_PREFIX) else {
+                continue;
+            };
+            if value.is_empty() || file_name.replace(value).is_some() {
+                return None;
+            }
+        }
+        file_name
     }
 
     /// Entry protection policy and optional secondary-password descriptor.
@@ -1110,9 +1129,10 @@ mod tests {
     };
 
     use super::{
-        ENTRY_EXPIRY_TAG_PREFIX, EncryptedEntryV1, EntryProtectionDescriptorV1, PAYLOAD_MAGIC,
-        PAYLOAD_PREFIX_LENGTH, PayloadFormatError, SecondaryPasswordDescriptorV1, VaultPayloadV1,
-        decode_payload_v1, encode_payload_v1, entry_encoded_length,
+        ENTRY_CREDENTIAL_FILE_TAG_PREFIX, ENTRY_EXPIRY_TAG_PREFIX, EncryptedEntryV1,
+        EntryProtectionDescriptorV1, PAYLOAD_MAGIC, PAYLOAD_PREFIX_LENGTH, PayloadFormatError,
+        SecondaryPasswordDescriptorV1, VaultPayloadV1, decode_payload_v1, encode_payload_v1,
+        entry_encoded_length,
     };
 
     fn key_blob(seed: u8) -> AeadBlob {
@@ -1219,6 +1239,39 @@ mod tests {
         assert_eq!(
             decoded.entries()[1].expires_at_unix_millis(),
             Some(deadline)
+        );
+    }
+
+    #[test]
+    fn credential_file_name_survives_canonical_payload_round_trip() {
+        let file_entry = EncryptedEntryV1::new(
+            EntryId::from_u128(4),
+            1_700_000_000_000,
+            1_700_000_000_100,
+            "synthetic file entry".to_owned(),
+            String::new(),
+            String::new(),
+            String::new(),
+            vec![format!(
+                "{ENTRY_CREDENTIAL_FILE_TAG_PREFIX}github-recovery-codes.txt"
+            )],
+            EntryProtectionDescriptorV1::Standard,
+            key_blob(4),
+            secret_blob(4),
+            Vec::new(),
+        )
+        .unwrap_or_else(|error| panic!("file entry invalid: {error:?}"));
+        let payload = VaultPayloadV1::new(vec![file_entry])
+            .unwrap_or_else(|error| panic!("file payload invalid: {error:?}"));
+        let decoded = decode_payload_v1(
+            &encode_payload_v1(&payload)
+                .unwrap_or_else(|error| panic!("file payload encoding failed: {error:?}")),
+        )
+        .unwrap_or_else(|error| panic!("file payload decoding failed: {error:?}"));
+
+        assert_eq!(
+            decoded.entries()[0].credential_file_name(),
+            Some("github-recovery-codes.txt")
         );
     }
 

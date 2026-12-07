@@ -24,11 +24,12 @@ use mmp_desktop::{
     DesktopSecondaryChallengeError, DesktopSecondaryProtection, DesktopSecurityRuntime,
     DesktopSettingsChangeError, DesktopSettingsUpdate, DesktopVaultCreationError, EntryId,
     HistoryId, HistoryPruneSelectionV1, HistoryReasonV1, LeaseId, LeaseUse, LocalVaultProfile,
-    LockReason, MAX_ENTRY_VALIDITY_DAYS, MIN_ENTRY_VALIDITY_DAYS, PasswordHistoryPolicyV1,
-    RecoveryRevisionRelation, SecondaryPasswordChallengeError, SecretBytes, ThemeModeV1,
-    VaultSettingsV1, create_local_profile, create_new_vault_v1_at_path, discover_local_profiles,
-    encode_picture_gesture, picture_unlock_image_for_vault, picture_unlock_sidecar_path_for_vault,
-    prepare_default_vault_path, prepare_picture_unlock_image_for_display, recovery_path_for_vault,
+    LockReason, MAX_CREDENTIAL_FILE_LENGTH, MAX_ENTRY_VALIDITY_DAYS, MIN_ENTRY_VALIDITY_DAYS,
+    PasswordHistoryPolicyV1, RecoveryRevisionRelation, SecondaryPasswordChallengeError,
+    SecretBytes, ThemeModeV1, VaultSettingsV1, create_local_profile, create_new_vault_v1_at_path,
+    discover_local_profiles, encode_picture_gesture, picture_unlock_image_for_vault,
+    picture_unlock_sidecar_path_for_vault, prepare_default_vault_path,
+    prepare_picture_unlock_image_for_display, recovery_path_for_vault,
 };
 use slint::{
     CloseRequestResponse, ComponentHandle, Image, ModelRc, PhysicalPosition, SharedString,
@@ -87,6 +88,7 @@ enum BackendCommand {
         secondary_confirmation: Option<SecretBytes>,
         secondary_hint: String,
         validity_days: Option<u32>,
+        credential_file_name: Option<String>,
     },
     RequestEdit {
         entry_id: String,
@@ -99,6 +101,7 @@ enum BackendCommand {
         confirmation: Option<SecretBytes>,
         secondary_password: Option<SecretBytes>,
         validity_days: Option<u32>,
+        credential_file_name: Option<String>,
     },
     RequestDelete {
         entry_id: String,
@@ -220,6 +223,7 @@ struct UiEntryData {
     protected_entry: bool,
     expiry_text: String,
     expired: bool,
+    credential_file: bool,
 }
 
 struct UiAuditEventData {
@@ -258,6 +262,18 @@ struct EntryActionPrompt {
     protected_entry: bool,
     secondary_hint: String,
     expires_at_unix_millis: Option<u64>,
+    credential_file_name: Option<String>,
+}
+
+struct ImportedCredentialFile {
+    name: String,
+    contents: SecretBytes,
+}
+
+#[derive(Default)]
+struct CredentialFileUiState {
+    new_entry: Option<ImportedCredentialFile>,
+    edit_entry: Option<ImportedCredentialFile>,
 }
 
 enum BackendEvent {
@@ -319,6 +335,7 @@ enum BackendEvent {
         secondary_hint: String,
         validity_days: String,
         expiry_status: String,
+        credential_file_name: String,
     },
     DeleteReady {
         entry_id: String,
@@ -348,6 +365,7 @@ enum BackendEvent {
     Revealed {
         entry_id: String,
         password: String,
+        credential_file_name: String,
     },
     RevealHidden,
     Copied {
@@ -395,10 +413,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let ball_state_path = vault_path.with_file_name(BALL_STATE_FILE_NAME);
     let quick_activity = Rc::new(Cell::new(Instant::now()));
     let picture_gestures = Rc::new(RefCell::new(PictureGestureUiState::default()));
+    let credential_files = Rc::new(RefCell::new(CredentialFileUiState::default()));
 
     let (commands, receiver) = mpsc::channel();
-    connect_ui_commands(&ui, &commands, &picture_gestures);
-    connect_picture_drop(&ui, &picture_gestures);
+    connect_ui_commands(&ui, &commands, &picture_gestures, &credential_files);
+    connect_file_drop(&ui, &picture_gestures, &credential_files);
     connect_quick_panel_commands(&quick_panel, &commands, &quick_activity);
     let worker =
         match spawn_backend_worker(vault_path, receiver, ui.as_weak(), quick_panel.as_weak()) {
@@ -940,9 +959,14 @@ fn connect_desktop_shell(
     (initial_position, state_sync, focus_guard)
 }
 
-fn connect_picture_drop(ui: &AppWindow, picture_gestures: &Rc<RefCell<PictureGestureUiState>>) {
+fn connect_file_drop(
+    ui: &AppWindow,
+    picture_gestures: &Rc<RefCell<PictureGestureUiState>>,
+    credential_files: &Rc<RefCell<CredentialFileUiState>>,
+) {
     let weak = ui.as_weak();
     let gesture_state = picture_gestures.clone();
+    let credential_state = credential_files.clone();
     ui.window().on_winit_window_event(move |_window, event| {
         let WindowEvent::DroppedFile(path) = event else {
             return EventResult::Propagate;
@@ -950,28 +974,66 @@ fn connect_picture_drop(ui: &AppWindow, picture_gestures: &Rc<RefCell<PictureGes
         let Some(ui) = weak.upgrade() else {
             return EventResult::Propagate;
         };
-        if !ui.get_picture_settings_open() {
+        if ui.get_picture_settings_open() {
+            let valid_size = fs::metadata(path).is_ok_and(|metadata| {
+                metadata.is_file() && metadata.len() > 0 && metadata.len() <= 32 * 1024 * 1024
+            });
+            if !valid_size {
+                ui.set_status_message("图片必须是小于 32 MiB 的本地 PNG 或 JPEG 文件。".into());
+                return EventResult::PreventDefault;
+            }
+            match Image::load_from_path(path.as_path()) {
+                Ok(image) => {
+                    *gesture_state.borrow_mut() = PictureGestureUiState::default();
+                    ui.set_picture_setup_image(image);
+                    ui.set_picture_setup_image_path(path.to_string_lossy().into_owned().into());
+                    ui.set_picture_setup_round(1);
+                    ui.set_picture_setup_click_count(0);
+                    ui.set_status_message("图片已载入；请依次点击至少 6 个位置。".into());
+                }
+                Err(_error) => {
+                    ui.set_status_message("无法解码该图片；请选择 PNG 或 JPEG。".into());
+                }
+            }
+            return EventResult::PreventDefault;
+        }
+
+        if !ui.get_new_entry_open() && !ui.get_edit_open() {
             return EventResult::Propagate;
         }
         let valid_size = fs::metadata(path).is_ok_and(|metadata| {
-            metadata.is_file() && metadata.len() > 0 && metadata.len() <= 32 * 1024 * 1024
+            metadata.is_file()
+                && metadata.len() > 0
+                && metadata.len() <= MAX_CREDENTIAL_FILE_LENGTH as u64
         });
+        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+            ui.set_status_message("密码文件名必须是有效文本。".into());
+            return EventResult::PreventDefault;
+        };
         if !valid_size {
-            ui.set_status_message("图片必须是小于 32 MiB 的本地 PNG 或 JPEG 文件。".into());
+            ui.set_status_message("密码文件必须是 1 字节至 64 KiB 的本地 UTF-8 文本文件。".into());
             return EventResult::PreventDefault;
         }
-        match Image::load_from_path(path.as_path()) {
-            Ok(image) => {
-                *gesture_state.borrow_mut() = PictureGestureUiState::default();
-                ui.set_picture_setup_image(image);
-                ui.set_picture_setup_image_path(path.to_string_lossy().into_owned().into());
-                ui.set_picture_setup_round(1);
-                ui.set_picture_setup_click_count(0);
-                ui.set_status_message("图片已载入；请依次点击至少 6 个位置。".into());
-            }
-            Err(_error) => {
-                ui.set_status_message("无法解码该图片；请选择 PNG 或 JPEG。".into());
-            }
+        let Ok(contents) = fs::read(path) else {
+            ui.set_status_message("无法读取该密码文件；原密码档未改变。".into());
+            return EventResult::PreventDefault;
+        };
+        if core::str::from_utf8(&contents).is_err() {
+            ui.set_status_message("密码文件不是 UTF-8 文本；首版暂不接受二进制文件。".into());
+            return EventResult::PreventDefault;
+        }
+        let imported = ImportedCredentialFile {
+            name: file_name.to_owned(),
+            contents: SecretBytes::new(contents),
+        };
+        if ui.get_edit_open() {
+            credential_state.borrow_mut().edit_entry = Some(imported);
+            ui.set_edit_entry_file_name(file_name.into());
+            ui.set_status_message("新密码文件已载入；保存后会替换当前密码内容。".into());
+        } else {
+            credential_state.borrow_mut().new_entry = Some(imported);
+            ui.set_new_entry_file_name(file_name.into());
+            ui.set_status_message("密码文件已载入；保存时会使用现有独立数据密钥链路加密。".into());
         }
         EventResult::PreventDefault
     });
@@ -981,6 +1043,7 @@ fn connect_ui_commands(
     ui: &AppWindow,
     commands: &Sender<BackendCommand>,
     picture_gestures: &Rc<RefCell<PictureGestureUiState>>,
+    credential_files: &Rc<RefCell<CredentialFileUiState>>,
 ) {
     let select_commands = commands.clone();
     let select_ui = ui.as_weak();
@@ -1166,8 +1229,18 @@ fn connect_ui_commands(
         }
     });
 
+    let clear_files = credential_files.clone();
+    ui.on_clear_imported_file(move |editing| {
+        if editing {
+            clear_files.borrow_mut().edit_entry = None;
+        } else {
+            clear_files.borrow_mut().new_entry = None;
+        }
+    });
+
     let entry_commands = commands.clone();
     let entry_ui = ui.as_weak();
+    let new_entry_file = credential_files.clone();
     ui.on_create_entry(
         move |name,
               username,
@@ -1188,17 +1261,29 @@ fn connect_ui_commands(
                     return false;
                 }
             };
+            let imported = new_entry_file.borrow_mut().new_entry.take();
+            let (password, confirmation, credential_file_name) = imported.map_or_else(
+                || {
+                    (
+                        SecretBytes::from_utf8(password.to_string()),
+                        SecretBytes::from_utf8(confirmation.to_string()),
+                        None,
+                    )
+                },
+                |file| (file.contents, SecretBytes::new(Vec::new()), Some(file.name)),
+            );
             let command = BackendCommand::CreateEntry {
                 name: name.to_string(),
                 username: username.to_string(),
-                password: SecretBytes::from_utf8(password.to_string()),
-                confirmation: SecretBytes::from_utf8(confirmation.to_string()),
+                password,
+                confirmation,
                 secondary_password: protected
                     .then(|| SecretBytes::from_utf8(secondary_password.to_string())),
                 secondary_confirmation: protected
                     .then(|| SecretBytes::from_utf8(secondary_confirmation.to_string())),
                 secondary_hint: secondary_hint.to_string(),
                 validity_days,
+                credential_file_name,
             };
             let sent = entry_commands.send(command).is_ok();
             if !sent {
@@ -1215,7 +1300,9 @@ fn connect_ui_commands(
 
     let edit_request_commands = commands.clone();
     let edit_request_ui = ui.as_weak();
+    let edit_request_file = credential_files.clone();
     ui.on_request_edit(move |entry_id| {
+        edit_request_file.borrow_mut().edit_entry = None;
         if edit_request_commands
             .send(BackendCommand::RequestEdit {
                 entry_id: entry_id.to_string(),
@@ -1233,6 +1320,7 @@ fn connect_ui_commands(
 
     let modify_commands = commands.clone();
     let modify_ui = ui.as_weak();
+    let edit_entry_file = credential_files.clone();
     ui.on_modify_entry(
         move |entry_id,
               name,
@@ -1251,10 +1339,19 @@ fn connect_ui_commands(
                     return false;
                 }
             };
-            let replacement_password =
-                (!password.is_empty()).then(|| SecretBytes::from_utf8(password.to_string()));
-            let confirmation = (!confirmation.is_empty())
-                .then(|| SecretBytes::from_utf8(confirmation.to_string()));
+            let imported = edit_entry_file.borrow_mut().edit_entry.take();
+            let (replacement_password, confirmation, credential_file_name) = imported.map_or_else(
+                || {
+                    (
+                        (!password.is_empty())
+                            .then(|| SecretBytes::from_utf8(password.to_string())),
+                        (!confirmation.is_empty())
+                            .then(|| SecretBytes::from_utf8(confirmation.to_string())),
+                        None,
+                    )
+                },
+                |file| (Some(file.contents), None, Some(file.name)),
+            );
             let secondary_password = (!secondary_password.is_empty())
                 .then(|| SecretBytes::from_utf8(secondary_password.to_string()));
             let sent = modify_commands
@@ -1266,6 +1363,7 @@ fn connect_ui_commands(
                     confirmation,
                     secondary_password,
                     validity_days,
+                    credential_file_name,
                 })
                 .is_ok();
             if !sent {
@@ -2199,9 +2297,12 @@ fn backend_loop(
                 secondary_confirmation,
                 secondary_hint,
                 validity_days,
+                credential_file_name,
             }) => {
                 hide_active_reveal(&mut runtime, &mut active_reveal, &ui);
-                if password.expose_secret() != confirmation.expose_secret() {
+                if credential_file_name.is_none()
+                    && password.expose_secret() != confirmation.expose_secret()
+                {
                     publish_ui(
                         ui.clone(),
                         BackendEvent::UnlockedOperationFailed {
@@ -2234,8 +2335,11 @@ fn backend_loop(
                         continue;
                     }
                 };
-                let input = DesktopNewEntry::new(name, username, password, secondary)
+                let mut input = DesktopNewEntry::new(name, username, password, secondary)
                     .with_validity_days(validity_days);
+                if let Some(file_name) = credential_file_name {
+                    input = input.with_credential_file_name(file_name);
+                }
                 match runtime.create_entry(vault_path, input) {
                     Ok(report) => match runtime.authenticated_entry_summaries() {
                         Ok(summaries) => publish_ui(
@@ -2302,6 +2406,9 @@ fn backend_loop(
                                 secondary_hint: prompt.secondary_hint,
                                 validity_days,
                                 expiry_status,
+                                credential_file_name: prompt
+                                    .credential_file_name
+                                    .unwrap_or_default(),
                             },
                         )
                     }
@@ -2352,14 +2459,19 @@ fn backend_loop(
                 confirmation,
                 secondary_password,
                 validity_days,
+                credential_file_name,
             }) => {
                 hide_active_reveal(&mut runtime, &mut active_reveal, &ui);
-                let passwords_match = match (&replacement_password, &confirmation) {
-                    (None, None) => true,
-                    (Some(password), Some(confirmation)) => {
-                        password.expose_secret() == confirmation.expose_secret()
+                let passwords_match = if credential_file_name.is_some() {
+                    replacement_password.is_some()
+                } else {
+                    match (&replacement_password, &confirmation) {
+                        (None, None) => true,
+                        (Some(password), Some(confirmation)) => {
+                            password.expose_secret() == confirmation.expose_secret()
+                        }
+                        _ => false,
                     }
-                    _ => false,
                 };
                 if !passwords_match {
                     publish_ui(
@@ -2379,7 +2491,7 @@ fn backend_loop(
                     );
                     continue;
                 };
-                let update = DesktopEntryUpdate::new(
+                let mut update = DesktopEntryUpdate::new(
                     entry_id,
                     name,
                     username,
@@ -2387,6 +2499,9 @@ fn backend_loop(
                     secondary_password,
                 )
                 .with_validity_days(validity_days);
+                if let Some(file_name) = credential_file_name {
+                    update = update.with_credential_file_name(file_name);
+                }
                 match runtime.modify_entry(vault_path, update) {
                     Ok(report) => match runtime.authenticated_entry_summaries() {
                         Ok(summaries) => publish_ui(
@@ -3268,6 +3383,7 @@ fn backend_loop(
                                 BackendEvent::Revealed {
                                     entry_id: opaque_id_text(entry_id.into_bytes()),
                                     password: reveal.password,
+                                    credential_file_name: reveal.credential_file_name,
                                 },
                             );
                         }
@@ -3318,6 +3434,7 @@ fn backend_loop(
                             BackendEvent::Revealed {
                                 entry_id: opaque_id_text(entry_id.into_bytes()),
                                 password: reveal.password,
+                                credential_file_name: reveal.credential_file_name,
                             },
                         );
                     }
@@ -3519,6 +3636,7 @@ fn backend_loop(
 struct RevealedEntry {
     active: ActiveReveal,
     password: String,
+    credential_file_name: String,
 }
 
 fn reveal_standard_entry(
@@ -3563,6 +3681,13 @@ fn finish_reveal(
     lease_id: LeaseId,
     source: AuthorizationSource,
 ) -> Result<RevealedEntry, ()> {
+    let credential_file_name = runtime
+        .authenticated_entry_summaries()
+        .map_err(|_error| ())?
+        .into_iter()
+        .find(|entry| entry.entry_id() == entry_id)
+        .and_then(|entry| entry.credential_file_name().map(str::to_owned))
+        .unwrap_or_default();
     let secret =
         match runtime.open_entry_secret_with_lease(lease_id, entry_id, AuthorizationAction::Reveal)
         {
@@ -3588,6 +3713,7 @@ fn finish_reveal(
             expires_at: Instant::now() + REVEAL_LEASE_LIFETIME,
         },
         password,
+        credential_file_name,
     })
 }
 
@@ -3725,6 +3851,7 @@ fn entry_summaries_to_ui(summaries: Vec<AuthenticatedEntrySummary>) -> Vec<UiEnt
                 protected_entry: entry.secondary_password_protected(),
                 expiry_text,
                 expired,
+                credential_file: entry.credential_file_name().is_some(),
             }
         })
         .collect()
@@ -3940,6 +4067,7 @@ fn entry_action_prompt(
         protected_entry,
         secondary_hint,
         expires_at_unix_millis: summary.expires_at_unix_millis(),
+        credential_file_name: summary.credential_file_name().map(str::to_owned),
     })
 }
 
@@ -4356,6 +4484,7 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                     protected_entry: entry.protected_entry,
                     expiry_text: entry.expiry_text.into(),
                     expired: entry.expired,
+                    credential_file: entry.credential_file,
                 });
                 ui.set_entry_summaries(ModelRc::new(VecModel::from_iter(model)));
                 ui.set_entry_count(saturating_slint_int(entry_count));
@@ -4414,6 +4543,7 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                     protected_entry: entry.protected_entry,
                     expiry_text: entry.expiry_text.into(),
                     expired: entry.expired,
+                    credential_file: entry.credential_file,
                 });
                 ui.set_entry_summaries(ModelRc::new(VecModel::from_iter(model)));
                 ui.set_visible_entry_count(saturating_slint_int(visible_count));
@@ -4484,6 +4614,7 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                 secondary_hint,
                 validity_days,
                 expiry_status,
+                credential_file_name,
             } => {
                 clear_reveal_view(&ui);
                 ui.set_edit_entry_id(entry_id.into());
@@ -4493,6 +4624,8 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                 ui.set_edit_secondary_hint(secondary_hint.into());
                 ui.set_edit_entry_validity_days(validity_days.into());
                 ui.set_edit_entry_expiry_status(expiry_status.into());
+                ui.set_edit_current_file_name(credential_file_name.into());
+                ui.set_edit_entry_file_name("".into());
                 ui.set_edit_open(true);
                 ui.set_operation_busy(false);
                 ui.set_status_message("可以修改名称、账号或设置新密码。".into());
@@ -4577,12 +4710,21 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                 ui.set_operation_busy(false);
                 ui.set_status_message("该密码档需要二级密码验证。".into());
             }
-            BackendEvent::Revealed { entry_id, password } => {
+            BackendEvent::Revealed {
+                entry_id,
+                password,
+                credential_file_name,
+            } => {
                 clear_reveal_view(&ui);
                 ui.set_revealed_entry_id(entry_id.into());
                 ui.set_revealed_password(password.into());
+                ui.set_revealed_credential_file_name(credential_file_name.into());
                 ui.set_operation_busy(false);
-                ui.set_status_message("密码已临时显示，10 秒后自动隐藏。".into());
+                ui.set_status_message(if ui.get_revealed_credential_file_name().is_empty() {
+                    "密码已临时显示，10 秒后自动隐藏。".into()
+                } else {
+                    "密码文件已临时解密，10 秒后自动隐藏。".into()
+                });
             }
             BackendEvent::RevealHidden => {
                 clear_reveal_view(&ui);
@@ -4593,7 +4735,7 @@ fn publish_ui(ui: slint::Weak<AppWindow>, event: BackendEvent) {
                 ui.set_operation_busy(false);
                 ui.set_status_message(
                     format!(
-                        "密码已复制；若剪贴板内容未被替换，将在 {clear_after_seconds} 秒后清除。"
+                        "内容已复制；若剪贴板内容未被替换，将在 {clear_after_seconds} 秒后清除。"
                     )
                     .into(),
                 );
@@ -4671,6 +4813,7 @@ fn publish_quick_panel(panel: slint::Weak<QuickPanel>, event: QuickPanelEvent) {
                     protected_entry: entry.protected_entry,
                     expiry_text: entry.expiry_text.into(),
                     expired: entry.expired,
+                    credential_file: entry.credential_file,
                 });
                 panel.set_results(ModelRc::new(VecModel::from_iter(model)));
                 panel.set_result_count(saturating_slint_int(count));
@@ -4704,7 +4847,7 @@ fn publish_quick_panel(panel: slint::Weak<QuickPanel>, event: QuickPanelEvent) {
             } => {
                 panel.set_busy(false);
                 panel.set_status_text(
-                    format!("密码已复制；若未被替换，将在 {clear_after_seconds} 秒后清除剪贴板。")
+                    format!("内容已复制；若未被替换，将在 {clear_after_seconds} 秒后清除剪贴板。")
                         .into(),
                 );
             }
@@ -4723,6 +4866,8 @@ fn publish_quick_panel(panel: slint::Weak<QuickPanel>, event: QuickPanelEvent) {
 }
 
 fn clear_authenticated_view(ui: &AppWindow) {
+    ui.invoke_clear_imported_file(false);
+    ui.invoke_clear_imported_file(true);
     ui.set_entry_summaries(ModelRc::new(VecModel::from(Vec::<UiEntrySummary>::new())));
     ui.set_entry_count(0);
     ui.set_visible_entry_count(0);
@@ -4731,6 +4876,7 @@ fn clear_authenticated_view(ui: &AppWindow) {
     ui.set_vault_revision(0);
     ui.set_search_query("".into());
     ui.set_new_entry_open(false);
+    ui.set_new_entry_file_name("".into());
     ui.set_master_password_change_open(false);
     clear_reveal_view(ui);
     clear_audit_view(ui);
@@ -4755,6 +4901,7 @@ fn clear_generated_password_view(ui: &AppWindow) {
 fn clear_reveal_view(ui: &AppWindow) {
     ui.set_revealed_entry_id("".into());
     ui.set_revealed_password("".into());
+    ui.set_revealed_credential_file_name("".into());
     ui.set_secondary_open(false);
     ui.set_secondary_entry_id("".into());
     ui.set_secondary_entry_name("".into());
@@ -4770,6 +4917,8 @@ fn clear_edit_view(ui: &AppWindow) {
     ui.set_edit_secondary_hint("".into());
     ui.set_edit_entry_validity_days("".into());
     ui.set_edit_entry_expiry_status("".into());
+    ui.set_edit_current_file_name("".into());
+    ui.set_edit_entry_file_name("".into());
 }
 
 fn clear_history_reveal_view(ui: &AppWindow) {

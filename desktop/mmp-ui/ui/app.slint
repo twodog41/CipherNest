@@ -8,6 +8,7 @@ export struct UiEntrySummary {
     protected-entry: bool,
     expiry-text: string,
     expired: bool,
+    credential-file: bool,
 }
 
 export struct UiAuditEvent {
@@ -170,6 +171,7 @@ component EntryCard inherits Rectangle {
     in property <bool> protected-entry: false;
     in property <string> expiry-text;
     in property <bool> expired: false;
+    in property <bool> credential-file: false;
     in property <bool> revealed: false;
     in property <string> revealed-password;
     in property <bool> busy: false;
@@ -229,7 +231,7 @@ component EntryCard inherits Rectangle {
             border-radius: 9px;
             background: protected-entry ? #f2b84b1d : root.accent.with-alpha(0.12);
             Text {
-                text: protected-entry ? (root.compact ? "二级" : "二级保护") : root.tag;
+                text: protected-entry ? (root.credential-file ? (root.compact ? "二级/文件" : "二级·文件") : (root.compact ? "二级" : "二级保护")) : root.credential-file ? "文件" : root.tag;
                 color: protected-entry ? #f4c76f : root.accent.brighter(0.25);
                 font-size: 11px;
                 font-weight: 600;
@@ -265,7 +267,7 @@ component EntryCard inherits Rectangle {
             primary: true;
             accent: root.accent;
             effects-enabled: root.effects-enabled;
-            enabled: root.revealed && !root.busy;
+            enabled: root.revealed && (root.revealed-password != "" || root.credential-file) && !root.busy;
             clicked => { root.copy-requested(root.entry-id); }
         }
         SoftButton {
@@ -743,7 +745,7 @@ export component AppWindow inherits Window {
     in-out property <bool> operation-busy: false;
     in-out property <string> status-message: "正在初始化本地安全运行时…";
     in-out property <string> vault-path-label: "";
-    property <string> build-label: "DEV 2026.09.13-3";
+    property <string> build-label: "DEV 2026.10.22-1";
     in-out property <int> vault-revision: 0;
     in-out property <int> entry-count: 0;
     in-out property <int> visible-entry-count: 0;
@@ -756,6 +758,8 @@ export component AppWindow inherits Window {
     in-out property <string> search-query: "";
     in-out property <string> revealed-entry-id: "";
     in-out property <string> revealed-password: "";
+    in-out property <string> revealed-credential-file-name: "";
+    in-out property <string> new-entry-file-name: "";
     in-out property <string> generated-password: "";
     in-out property <bool> generated-password-visible: false;
     in-out property <string> generator-length: "20";
@@ -774,6 +778,8 @@ export component AppWindow inherits Window {
     in-out property <string> edit-secondary-hint: "";
     in-out property <string> edit-entry-validity-days: "";
     in-out property <string> edit-entry-expiry-status: "";
+    in-out property <string> edit-current-file-name: "";
+    in-out property <string> edit-entry-file-name: "";
     in-out property <bool> history-open: false;
     in-out property <bool> history-credentials-open: false;
     in-out property <string> history-entry-id: "";
@@ -820,6 +826,7 @@ export component AppWindow inherits Window {
     callback submit-secondary-reveal(string, string);
     callback copy-revealed(string);
     callback hide-revealed();
+    callback clear-imported-file(bool);
     callback generate-password(string, bool, bool, bool);
     callback copy-generated-password();
     callback hide-generated-password();
@@ -1268,7 +1275,7 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    SoftButton { width: 112px; text: root.operation-busy ? "处理中…" : "新建密码档"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { root.revealed-entry-id = ""; root.revealed-password = ""; root.hide-revealed(); root.new-entry-open = true; } }
+                    SoftButton { width: 112px; text: root.operation-busy ? "处理中…" : "新建密码档"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { root.revealed-entry-id = ""; root.revealed-password = ""; root.hide-revealed(); root.new-entry-file-name = ""; root.clear-imported-file(false); root.new-entry-open = true; } }
                 }
 
                 HorizontalLayout {
@@ -1319,6 +1326,7 @@ export component AppWindow inherits Window {
                     protected-entry: entry.protected-entry;
                     expiry-text: entry.expiry-text;
                     expired: entry.expired;
+                    credential-file: entry.credential-file;
                     revealed: root.revealed-entry-id == entry.id;
                     revealed-password: root.revealed-entry-id == entry.id ? root.revealed-password : "";
                     busy: root.operation-busy;
@@ -1733,9 +1741,30 @@ export component AppWindow inherits Window {
                     Text { text: "账号（选填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
                     entry-username := LineEdit { placeholder-text: "用户名或邮箱"; enabled: !root.operation-busy; }
                     Text { text: "密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
-                    entry-password := LineEdit { input-type: password; placeholder-text: "输入或粘贴项目密码"; enabled: !root.operation-busy; }
+                    entry-password := LineEdit { input-type: password; placeholder-text: "输入或粘贴项目密码"; enabled: !root.operation-busy && root.new-entry-file-name == ""; }
                     Text { text: "再次输入密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
-                    entry-confirmation := LineEdit { input-type: password; placeholder-text: "防止误存"; enabled: !root.operation-busy; }
+                    entry-confirmation := LineEdit { input-type: password; placeholder-text: "防止误存"; enabled: !root.operation-busy && root.new-entry-file-name == ""; }
+
+                    Rectangle {
+                        height: 62px;
+                        border-radius: 13px;
+                        background: root.accent.with-alpha(0.06);
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.18);
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            alignment: center;
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text { text: "密码文件（与文字密码二选一）"; color: root.primary-text; font-size: 11px; font-weight: 650; }
+                                Text { text: root.new-entry-file-name == "" ? "将 UTF-8 文本文件拖入窗口，大小不超过 64 KiB" : "已选择：" + root.new-entry-file-name; color: root.new-entry-file-name == "" ? root.secondary-text : #70d7a5; font-size: 9px; overflow: elide; }
+                            }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                            SoftButton { width: 72px; text: "移除"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; enabled: root.new-entry-file-name != "" && !root.operation-busy; clicked => { root.new-entry-file-name = ""; root.clear-imported-file(false); } }
+                        }
+                    }
 
                     Rectangle {
                         height: 92px;
@@ -1807,6 +1836,8 @@ export component AppWindow inherits Window {
                                     entry-password.text = "";
                                     entry-confirmation.text = "";
                                     entry-validity-days.text = "";
+                                    root.new-entry-file-name = "";
+                                    root.clear-imported-file(false);
                                     root.new-entry-open = false;
                                 }
                             }
@@ -1821,9 +1852,9 @@ export component AppWindow inherits Window {
                                 if !root.operation-busy {
                                     if entry-name.text == "" {
                                         root.status-message = "名称不能为空。";
-                                    } else if entry-password.text == "" {
-                                        root.status-message = "项目密码不能为空。";
-                                    } else if entry-password.text != entry-confirmation.text {
+                                    } else if entry-password.text == "" && root.new-entry-file-name == "" {
+                                        root.status-message = "请输入文字密码，或拖入一个密码文件。";
+                                    } else if root.new-entry-file-name == "" && entry-password.text != entry-confirmation.text {
                                         root.status-message = "两次输入的项目密码不一致。";
                                     } else if secondary-switch.checked && secondary-password.text == "" {
                                         root.status-message = "启用二级保护时，二级密码不能为空。";
@@ -1846,6 +1877,7 @@ export component AppWindow inherits Window {
                                             entry-password.text = "";
                                             entry-confirmation.text = "";
                                             entry-validity-days.text = "";
+                                            root.new-entry-file-name = "";
                                             if secondary-switch.checked {
                                                 secondary-password.text = "";
                                                 secondary-confirmation.text = "";
@@ -1857,6 +1889,51 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if root.revealed-entry-id != "" && root.revealed-credential-file-name != "" && root.vault-unlocked : Rectangle {
+        background: #050711e6;
+        TouchArea { clicked => { } }
+        Rectangle {
+            width: 680px;
+            height: parent.height - 64px < 560px ? parent.height - 64px : 560px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 24px;
+            background: root.panel-background;
+            border-width: 1px;
+            border-color: root.accent.with-alpha(0.4);
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: root.effects-enabled ? 28px : 0px;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text { text: "密码文件 · " + root.revealed-credential-file-name; color: root.primary-text; font-size: 21px; font-weight: 750; overflow: elide; }
+                Text { text: "内容只在本机内存中临时显示，10 秒后自动清除。"; color: root.secondary-text; font-size: 10px; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 14px;
+                    background: root.dark-mode ? #090e1a : #f5f7fb;
+                    border-width: 1px;
+                    border-color: root.hairline;
+                    ScrollView {
+                        Text {
+                            text: root.revealed-password;
+                            color: root.primary-text;
+                            font-family: "Consolas";
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    SoftButton { width: 118px; text: "复制文件内容"; primary: true; accent: root.accent; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { root.operation-busy = true; root.status-message = "正在由安全后端写入剪贴板…"; root.copy-revealed(root.revealed-entry-id); } }
+                    SoftButton { width: 96px; text: "关闭"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; enabled: !root.operation-busy; clicked => { root.revealed-entry-id = ""; root.revealed-password = ""; root.revealed-credential-file-name = ""; root.hide-revealed(); } }
                 }
             }
         }
@@ -1882,16 +1959,37 @@ export component AppWindow inherits Window {
                     padding: 24px;
                     spacing: 10px;
                     Text { text: "修改密码档"; color: root.primary-text; font-size: 22px; font-weight: 750; }
-                    Text { text: "留空新密码表示只修改名称或账号；保护模式、备注和标签保持不变。"; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
+                    Text { text: "留空新密码会保留当前内容；拖入新文件可替换密码文件，输入文字密码可切换回文字密码。"; color: root.secondary-text; font-size: 10px; wrap: word-wrap; }
 
                     Text { text: "名称（必填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
                     edit-name := LineEdit { text <=> root.edit-entry-name; enabled: !root.operation-busy; }
                     Text { text: "账号（选填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
                     edit-username := LineEdit { text <=> root.edit-entry-username; enabled: !root.operation-busy; }
                     Text { text: "新密码（选填）"; color: root.primary-text; font-size: 11px; font-weight: 600; }
-                    edit-password := LineEdit { input-type: password; placeholder-text: "不修改密码则留空"; enabled: !root.operation-busy; }
+                    edit-password := LineEdit { input-type: password; placeholder-text: "不修改密码则留空"; enabled: !root.operation-busy && root.edit-entry-file-name == ""; }
                     Text { text: "再次输入新密码"; color: root.primary-text; font-size: 11px; font-weight: 600; }
-                    edit-confirmation := LineEdit { input-type: password; placeholder-text: "与新密码同时留空或保持一致"; enabled: !root.operation-busy; }
+                    edit-confirmation := LineEdit { input-type: password; placeholder-text: "与新密码同时留空或保持一致"; enabled: !root.operation-busy && root.edit-entry-file-name == ""; }
+
+                    Rectangle {
+                        height: 66px;
+                        border-radius: 13px;
+                        background: root.accent.with-alpha(0.06);
+                        border-width: 1px;
+                        border-color: root.accent.with-alpha(0.18);
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            alignment: center;
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text { text: "密码文件"; color: root.primary-text; font-size: 11px; font-weight: 650; }
+                                Text { text: root.edit-entry-file-name != "" ? "待替换：" + root.edit-entry-file-name : root.edit-current-file-name != "" ? "当前：" + root.edit-current-file-name + "；可拖入新文件替换" : "可拖入 UTF-8 文本文件，大小不超过 64 KiB"; color: root.edit-entry-file-name != "" ? #70d7a5 : root.secondary-text; font-size: 9px; overflow: elide; }
+                            }
+                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                            SoftButton { width: 72px; text: "取消替换"; accent: root.accent; text-color: root.primary-text; effects-enabled: root.effects-enabled; enabled: root.edit-entry-file-name != "" && !root.operation-busy; clicked => { root.edit-entry-file-name = ""; root.clear-imported-file(true); } }
+                        }
+                    }
 
                     Rectangle {
                         height: 116px;
@@ -1948,6 +2046,8 @@ export component AppWindow inherits Window {
                             clicked => {
                                 edit-password.text = "";
                                 edit-confirmation.text = "";
+                                root.edit-entry-file-name = "";
+                                root.clear-imported-file(true);
                                 if root.edit-entry-protected { edit-secondary-password.text = ""; }
                                 root.edit-open = false;
                                 root.operation-busy = true;
@@ -1965,6 +2065,8 @@ export component AppWindow inherits Window {
                             clicked => {
                                 edit-password.text = "";
                                 edit-confirmation.text = "";
+                                root.edit-entry-file-name = "";
+                                root.clear-imported-file(true);
                                 if root.edit-entry-protected { edit-secondary-password.text = ""; }
                                 root.edit-open = false;
                                 root.status-message = "已取消修改。";
@@ -1980,7 +2082,7 @@ export component AppWindow inherits Window {
                             clicked => {
                                 if edit-name.text == "" {
                                     root.status-message = "名称不能为空。";
-                                } else if edit-password.text != edit-confirmation.text {
+                                } else if root.edit-entry-file-name == "" && edit-password.text != edit-confirmation.text {
                                     root.status-message = "两次输入的新密码不一致。";
                                 } else if root.edit-entry-protected && edit-secondary-password.text == "" {
                                     root.status-message = "受保护项目必须输入当前二级密码。";
@@ -1998,6 +2100,7 @@ export component AppWindow inherits Window {
                                     ) {
                                         edit-password.text = "";
                                         edit-confirmation.text = "";
+                                        root.edit-entry-file-name = "";
                                         if root.edit-entry-protected { edit-secondary-password.text = ""; }
                                     }
                                 }
